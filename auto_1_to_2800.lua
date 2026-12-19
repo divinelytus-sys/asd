@@ -1406,23 +1406,15 @@ end
 --====================================================================
 local SKY_LOW        = Vector3.new(-4166.61, 1093.70, -347.16)
 local SKY_HIGH       = Vector3.new(-6023.58, 5469.72, 2203.31)
-local SKY_HIGH_MIN_Y = 4500
+local SKY_HIGH_MIN_Y = 2200  -- Upper Skylands esta muy por encima de las nubes (Y~1092)
 -- Mobs que viven arriba (si ya estas arriba, no bajar)
 local UPPER_SKY_MOBS = { ["Shanda"] = true, ["Royal Squad"] = true, ["Royal Soldier"] = true }
 -- Solo SkyExp1Quest (Shanda) necesita romper nubes para subir; Royal Squad/Soldier ya te agarran arriba
 local SKY_CLIMB_MOBS = { ["Shanda"] = true }
 
--- Portal del juego: el servidor devuelve el Vector3 si lo acepta (sin tp instantaneo de CFrame)
+-- SkyPortal desactivado por completo: no usar requestEntrance en el cielo (solo vuelo recto + romper nubes)
 local function SkyPortal(dest, label)
-    local ok, res = pcall(function() return CommF_:InvokeServer("requestEntrance", dest) end)
-    TPLog("PORTAL Sky | " .. label .. " | ok=" .. tostring(ok) .. " res=" .. tostring(res))
-    if ok and typeof(res) == "Vector3" then
-        task.wait(0.8)
-        local h = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-        if h and (h.Position - res).Magnitude <= 300 then
-            return true
-        end
-    end
+    TPLog("PORTAL Sky DESACTIVADO | " .. tostring(label))
     return false
 end
 
@@ -1541,86 +1533,88 @@ local function InSkyZone()
     return flat < 800 and math.abs(p.Y - SKY_LOW.Y) < 300
 end
 
+local function IsInUpperSky()
+    local h = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+    return h ~= nil and h.Position.Y >= SKY_HIGH_MIN_Y
+end
+
 local function GoUpperSkyInner()
     local t0 = tick()
-    SetStatus("Subiendo al cielo (portal)...")
-    if SkyPortal(SKY_HIGH, "subir directo") then return true end
-    -- Quiza el portal de abajo funciona desde el suelo y nos deja junto a las nubes
-    -- Si no estamos en la zona del cielo (ej. nos movieron/tp), ir con el portal del juego.
-    -- Nunca volar desde lejos hasta las nubes (eso causaba el vuelo ultra rapido y el kick).
-    if not InSkyZone() then
-        if not SkyPortal(SKY_LOW, "ir a zona de nubes") and not InSkyZone() then
-            SetStatus("Volando recto a la zona de nubes...")
-            TweenTo(CFrame.new(SKY_LOW))
+    local done = {}
+
+    if IsInUpperSky() then
+        TPLog("CLOUD | ya estabamos arriba en Upper Skylands")
+        return true
+    end
+
+    -- Volar directamente a la zona de los 6 puntos de las nubes (sin SKY_LOW ni SKY_HIGH)
+    SetStatus("Volando directo a los 6 puntos de las nubes...")
+    TweenTo(CFrame.new(CLOUD_SPOTS[1]))
+
+    for si, spotPos in ipairs(CLOUD_SPOTS) do
+        if IsInUpperSky() then
+            TPLog("CLOUD | subimos a Upper Skylands antes del punto " .. si)
+            SetStatus("Ya subimos a Upper Skylands!")
+            return true
         end
-        if not InSkyZone() then
-            TPLog("CLOUD | no pude llegar a la zona de nubes")
+        if not IsActive() or tick() - t0 > 180 then
+            TPLog("CLOUD | tiempo agotado o script reiniciado")
             return false
         end
-    end
-    -- Si las nubes ya estan despejadas, el portal deja subir sin golpear nada
-    if SkyPortal(SKY_HIGH, "despejado, subir sin golpear") then return true end
+        SetStatus(string.format("Rompiendo nube: punto %d/%d", si, #CLOUD_SPOTS))
+        TweenTo(CFrame.new(spotPos))
 
-    local done = {}
-    for round = 1, 4 do
-        for si, spotPos in ipairs(CLOUD_SPOTS) do
-            if not IsActive() or tick() - t0 > 180 then
-                TPLog("CLOUD | tiempo agotado o script reiniciado")
-                return false
-            end
-            SetStatus(string.format("Nubes: punto %d/%d (vuelta %d)", si, #CLOUD_SPOTS, round))
-            if not InSkyZone() then
-                TPLog("CLOUD | salimos de la zona del cielo; se aborta")
-                return false
-            end
-            TweenTo(CFrame.new(spotPos))
+        if IsInUpperSky() then
+            TPLog("CLOUD | subimos a Upper Skylands en el punto " .. si)
+            SetStatus("Ya subimos a Upper Skylands!")
+            return true
+        end
 
-            -- Quedarse quieto en el punto
-            local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-            local bv
-            if hrp then
-                bv = hrp:FindFirstChild("BodyClip") or Instance.new("BodyVelocity")
-                bv.Name = "BodyClip"
-                bv.MaxForce = Vector3.new(1e9, 1e9, 1e9)
-                bv.Velocity = Vector3.zero
-                bv.Parent = hrp
-            end
-            EquipWeapon("Combat")
+        -- Quedarse quieto en el punto
+        local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+        local bv
+        if hrp then
+            bv = hrp:FindFirstChild("BodyClip") or Instance.new("BodyVelocity")
+            bv.Name = "BodyClip"
+            bv.MaxForce = Vector3.new(1e9, 1e9, 1e9)
+            bv.Velocity = Vector3.zero
+            bv.Parent = hrp
+        end
+        EquipWeapon("Combat")
 
-            local clouds = GetCloudsNear(spotPos, done)
-            TPLog(string.format("CLOUD | punto %d %s | nubes en radio=%d", si, V3(spotPos), #clouds))
-            local success = false
-            for _, cloud in ipairs(clouds) do
-                StandNear(cloud, spotPos)
-                local snap = CloudSnapshot(cloud)
-                for i = 1, CLOUD_MAX_CLICKS do
-                    if not IsActive() then break end
-                    if CloudBroken(cloud, snap) then
-                        done[cloud] = true
-                        TPLog("CLOUD | rota tras " .. (i - 1) .. " clics")
-                        break
-                    end
-                    ClickCloud(cloud, i % 4 + 1)
-                    task.wait(ATTACK_INTERVAL)
-                    if i % 6 == 0 and SkyPortal(SKY_HIGH, "reintento (punto " .. si .. ")") then
-                        success = true
-                        break
-                    end
+        local clouds = GetCloudsNear(spotPos, done)
+        TPLog(string.format("CLOUD | punto %d %s | nubes en radio=%d", si, V3(spotPos), #clouds))
+        for _, cloud in ipairs(clouds) do
+            StandNear(cloud, spotPos)
+            local snap = CloudSnapshot(cloud)
+            for i = 1, CLOUD_MAX_CLICKS do
+                if not IsActive() then break end
+                if IsInUpperSky() then break end
+                if CloudBroken(cloud, snap) then
+                    done[cloud] = true
+                    TPLog("CLOUD | rota tras " .. (i - 1) .. " clics")
+                    break
                 end
-                if success then break end
-                break  -- solo una nube (un ataque) por zona
+                ClickCloud(cloud, i % 4 + 1)
+                task.wait(ATTACK_INTERVAL)
             end
-            RestoreCamera()
-            if bv and bv.Parent then bv:Destroy() end
-            local hrpEnd = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-            local bcEnd = hrpEnd and hrpEnd:FindFirstChild("BodyClip")
-            if bcEnd then bcEnd:Destroy() end
-            if success then return true end
-            if SkyPortal(SKY_HIGH, "tras punto " .. si) then return true end
+            break  -- solo una nube (un ataque) por zona
+        end
+        RestoreCamera()
+        if bv and bv.Parent then bv:Destroy() end
+        local hrpEnd = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+        local bcEnd = hrpEnd and hrpEnd:FindFirstChild("BodyClip")
+        if bcEnd then bcEnd:Destroy() end
+
+        -- Verificar tras romper cada nube si ya subimos
+        task.wait(0.3)
+        if IsInUpperSky() then
+            TPLog("CLOUD | subimos a Upper Skylands tras punto " .. si)
+            SetStatus("Ya subimos a Upper Skylands!")
+            return true
         end
     end
-    TPLog("CLOUD | no se logro subir en " .. string.format("%.0f", tick() - t0) .. "s")
-    return false
+    return IsInUpperSky()
 end
 
 -- Mientras sube por las nubes se ignora guardar/recoger frutas (rompia el golpe)
@@ -1646,8 +1640,8 @@ local function EnsureIsland(e)
             if not hrp then return end
         elseif not UPPER_SKY_MOBS[e.mon] and isUpper then
             StopTween()
-            SetStatus("Bajando del cielo (portal)...")
-            SkyPortal(SKY_LOW, "bajar")
+            SetStatus("Bajando recto de Upper Skylands...")
+            TweenTo(CFrame.new(SKY_LOW))
             hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
             if not hrp then return end
         end
@@ -1937,9 +1931,10 @@ local function GoBuyMelee(m)
     TPLog("MELEE | yendo a comprar " .. m.name .. " | sea=" .. tostring(m.sea))
     getgenv().LastMeleeBuy = m.name .. " -> en camino"
 
-    -- Cielo superior (Sea 1): bajar por la puerta antes de ir a cualquier lado
+    -- Cielo superior (Sea 1): bajar volando recto (sin usar SkyPortal)
     if First_Sea and hrp.Position.Y >= SKY_HIGH_MIN_Y then
-        SkyPortal(SKY_LOW, "bajar para comprar " .. m.name)
+        SetStatus("Bajando recto para comprar " .. m.name)
+        TweenTo(CFrame.new(SKY_LOW))
         hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
         if not hrp or hrp.Position.Y >= SKY_HIGH_MIN_Y then return end
     end
@@ -2593,8 +2588,8 @@ local function CollectSpawnedFruit()
                 SetStatus("Subiendo por nubes (fruta arriba)...")
                 if not GoUpperSky() then return false end
             else
-                SetStatus("Bajando por la puerta (fruta abajo)...")
-                SkyPortal(SKY_LOW, "fruta " .. tostring(fruit.Name))
+                SetStatus("Bajando recto (fruta abajo)...")
+                TweenTo(CFrame.new(SKY_LOW))
             end
             hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
             if not hrp then return false end
@@ -2709,9 +2704,10 @@ local function Obs1Step()
     local finalPart = jungleMap and jungleMap:FindFirstChild("Final") and jungleMap.Final:FindFirstChild("Part")
 
     if finalPart and finalPart.CanCollide then
-        -- Bajar del cielo si estamos arriba
+        -- Bajar del cielo si estamos arriba (sin SkyPortal)
         if hrp.Position.Y >= SKY_HIGH_MIN_Y then
-            SkyPortal(SKY_LOW, "bajar para quest Haki de Vision")
+            SetStatus("Bajando recto para quest Haki de Vision...")
+            TweenTo(CFrame.new(SKY_LOW))
         end
 
         local questPlates = jungleMap:FindFirstChild("QuestPlates")
