@@ -1373,8 +1373,28 @@ local function FarmCurrentQuest()
                 end
             end
         end
-        SetStatus("Buscando " .. tostring(Ms) .. "...")
-        TweenTo(spawnCF * CFrame.new(0, PosY, 0))
+        SetStatus("Esperando spawn de " .. tostring(Ms) .. "...")
+        -- Flotar quieto arriba de la zona hasta que reaparezca el mob
+        local waitCF = CFrame.new(spawnCF.Position + Vector3.new(0, 60, 0))
+        local char = LocalPlayer.Character
+        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+        if hrp then
+            if (hrp.Position - waitCF.Position).Magnitude > 10 then
+                TweenTo(waitCF)
+            end
+            hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+            if hrp then
+                local bv = hrp:FindFirstChild("BodyClip")
+                if not bv then
+                    bv = Instance.new("BodyVelocity")
+                    bv.Name = "BodyClip"
+                    bv.MaxForce = Vector3.new(1e9, 1e9, 1e9)
+                    bv.Parent = hrp
+                end
+                bv.Velocity = Vector3.new(0, 0, 0)
+                hrp.AssemblyLinearVelocity = Vector3.zero
+            end
+        end
     end
 end
 
