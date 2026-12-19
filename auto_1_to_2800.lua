@@ -94,9 +94,25 @@ local UnlockedGeppo = false
 
 -- Historial de acciones (se muestra en el panel expandido)
 getgenv().StatusLog = {}
+
+-- Errores a archivo (Auto2800_Errores_<cuenta>.txt) para poder depurar
+local ERR_FILE = "Auto2800_Errores_" .. string.gsub(LocalPlayer.Name, "[^%w_%-]", "_") .. ".txt"
+local function LogError(msg)
+    pcall(function()
+        if not writefile then return end
+        local line = os.date("%Y-%m-%d %H:%M:%S") .. " | " .. tostring(msg) .. "\n"
+        if appendfile and isfile and isfile(ERR_FILE) then
+            appendfile(ERR_FILE, line)
+        else
+            writefile(ERR_FILE, line)
+        end
+    end)
+end
+
 local function SetStatus(txt)
     txt = tostring(txt)
     CurrentStatusText = txt
+    if string.sub(txt, 1, 3) == "ERR" then LogError(txt) end
     local log = getgenv().StatusLog
     if log[#log] and log[#log].text == txt then return end
     table.insert(log, { time = os.date("%H:%M:%S"), text = txt })
@@ -122,6 +138,7 @@ local function HasDoubleXP()
 end
 
 task.spawn(function()
+  local uiOk, uiErr = pcall(function()
     local parentGui = nil
     pcall(function()
         parentGui = (gethui and gethui()) or game:GetService("CoreGui")
@@ -469,6 +486,8 @@ task.spawn(function()
         end)
         task.wait(0.25)
     end
+  end)
+  if not uiOk then LogError('ERR panel: ' .. tostring(uiErr)) end
 end)
 
 --====================================================================
