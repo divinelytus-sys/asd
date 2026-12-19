@@ -483,40 +483,39 @@ local function IsTargetMobName(mobName, ms)
     return string.match(mobName, "^" .. ms:gsub("([%^%$%(%)%%%.%[%]%*%+%-%?])", "%%%1") .. "%s*%[Lv%.") ~= nil
 end
 
-local function HasQuestActive(nameMon)
-    local function norm(t) return (tostring(t):lower():gsub("[%-%.']", "")) end
-    local function match(title, name)
-        if not name or name == "" then return false end
-        local n = norm(name)
-        if string.find(title, n, 1, true) then return true end
-        -- singular/plural (Monkeys/Monkey, Bandits/Bandit...)
-        local sg = n:gsub("ies$", "y"):gsub("s$", "")
-        return #sg >= 4 and string.find(title, sg, 1, true) ~= nil
-    end
-
-    local main = LocalPlayer.PlayerGui:FindFirstChild("Main")
-    local qGui = main and main:FindFirstChild("Quest")
-    if not qGui or qGui.Visible ~= true then return false end
-
-    local qTitleObj = qGui:FindFirstChild("Container")
-        and qGui.Container:FindFirstChild("QuestTitle")
-        and qGui.Container.QuestTitle:FindFirstChild("Title")
-    local rawTitle = (qTitleObj and qTitleObj.Text) or ""
-    getgenv().LastQuestTitle = rawTitle
-    -- quitar tags de texto enriquecido y normalizar
-    local title = norm(rawTitle:gsub("<[^>]+>", ""))
-
-    if match(title, nameMon) or match(title, Ms) then return true end
-
-    -- respaldo: dato interno del juego (como Quantum)
-    local ok, qn = pcall(function()
-        return require(ReplicatedStorage:FindFirstChild("GuideModule")).Data.QuestData.Name
+-- Ventana de mision (UI nueva): PlayerGui.HUDRoot.Root.HUD.CoreSafeArea.QuestWindow
+-- Devuelve el texto del titulo (ej. "Derrota a 8 Gorilas (0/8)") o nil si no hay mision.
+-- No depende del idioma: solo busca el patron (n/m).
+local function QuestWindowTitle()
+    local ok, txt = pcall(function()
+        local gui = LocalPlayer:FindFirstChild("PlayerGui")
+        local qw = gui and gui:FindFirstChild("HUDRoot") and gui.HUDRoot:FindFirstChild("Root")
+            and gui.HUDRoot.Root:FindFirstChild("HUD") and gui.HUDRoot.Root.HUD:FindFirstChild("CoreSafeArea")
+            and gui.HUDRoot.Root.HUD.CoreSafeArea:FindFirstChild("QuestWindow")
+        if not qw or qw.Visible == false then return nil end
+        for _, v in ipairs(qw:GetDescendants()) do
+            if v:IsA("TextLabel") and v.Visible and string.find(v.Text, "%(%d+/%d+%)") then
+                return v.Text
+            end
+        end
+        return nil
     end)
-    if ok and qn and (match(norm(qn), nameMon) or match(norm(qn), Ms)
-        or match(title, qn)) then
-        return true
+    return ok and txt or nil
+end
+
+local function HasQuestActive(nameMon)
+    local title = QuestWindowTitle()
+    getgenv().LastQuestTitle = title or "(sin ventana de mision)"
+    if not title then
+        getgenv().TakenQuestKey = nil
+        return false
     end
-    return false
+    -- Hay ventana de mision = hay mision. Solo se rechaza si el script
+    -- sabe que tomo OTRA distinta (ej. subio de nivel y toca la siguiente).
+    local key = tostring(NameQuest) .. ":" .. tostring(QuestLv)
+    local taken = getgenv().TakenQuestKey
+    if taken and taken ~= key then return false end
+    return true
 end
 
 local function QuantumBringEnemies(targetMob, anchorCF)
@@ -1194,10 +1193,8 @@ local function HandleSea2ToSea3()
     SetStatus("Desbloqueando Sea 3 (Bartilo / Don Swan / rip_indra)...")
     local bartilo = CommF_:InvokeServer("BartiloQuestProgress", "Bartilo")
     if bartilo == 0 then
-        local qGui = LocalPlayer.PlayerGui.Main:FindFirstChild("Quest")
-        local qText = ""
-        pcall(function() qText = qGui.Container.QuestTitle.Title.Text end)
-        if qGui and qGui.Visible and string.find(qText, "Swan Pirate", 1, true) then
+        local qText = QuestWindowTitle()
+        if qText and getgenv().TakenQuestKey == "BartiloQuest:1" then
             local mob = Workspace.Enemies:FindFirstChild("Swan Pirate") or Workspace.Enemies:FindFirstChild("Swan Pirate [Lv. 775]")
             if mob then
                 KillTargetMob(mob)
@@ -1206,7 +1203,13 @@ local function HandleSea2ToSea3()
             end
         else
             TweenTo(CFrame.new(-456.28, 73.02, 299.89))
+            if qText then
+                pcall(function() CommF_:InvokeServer("AbandonQuest") end)
+                task.wait(0.3)
+            end
             CommF_:InvokeServer("StartQuest", "BartiloQuest", 1)
+            getgenv().TakenQuestKey = "BartiloQuest:1"
+            task.wait(0.3)
         end
         return
     elseif bartilo == 1 then
@@ -1319,17 +1322,17 @@ local function FarmCurrentQuest()
 
     -- Estipular mision PRIMERO: no hacer nada hasta tener la mision activa
     if not HasQuestActive(NameMon) then
-        local mainGui = LocalPlayer.PlayerGui:FindFirstChild("Main")
-        local qGui = mainGui and mainGui:FindFirstChild("Quest")
-        if qGui and qGui.Visible then
+        if QuestWindowTitle() then
             pcall(function() CommF_:InvokeServer("AbandonQuest") end)
-            task.wait(0.2)
+            task.wait(0.3)
         end
 
         SetStatus("Tomando mision: " .. tostring(NameQuest) .. "...")
         TweenTo(CFrameQ)
         pcall(function() CommF_:InvokeServer("SetSpawnPoint") end)
         CommF_:InvokeServer("StartQuest", NameQuest, QuestLv)
+        getgenv().TakenQuestKey = tostring(NameQuest) .. ":" .. tostring(QuestLv)
+        task.wait(0.3)
 
         for _ = 1, 10 do
             if HasQuestActive(NameMon) then break end
@@ -1337,7 +1340,8 @@ local function FarmCurrentQuest()
         end
         if not HasQuestActive(NameMon) then
             CommF_:InvokeServer("StartQuest", NameQuest, QuestLv)
-            task.wait(0.3)
+            getgenv().TakenQuestKey = tostring(NameQuest) .. ":" .. tostring(QuestLv)
+            task.wait(0.5)
             if not HasQuestActive(NameMon) then
                 SetStatus("No detecto la mision: " .. tostring(NameQuest) .. " | titulo: " .. tostring(getgenv().LastQuestTitle))
                 return
