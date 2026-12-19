@@ -1517,12 +1517,31 @@ local function RestoreCamera()
     pcall(function() Workspace.CurrentCamera.CameraType = Enum.CameraType.Custom end)
 end
 
+-- ¿Estamos en la zona del cielo normal (donde estan las nubes)?
+local function InSkyZone()
+    local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+    if not hrp then return false end
+    local p = hrp.Position
+    local flat = Vector3.new(p.X - SKY_LOW.X, 0, p.Z - SKY_LOW.Z).Magnitude
+    return flat < 800 and math.abs(p.Y - SKY_LOW.Y) < 300
+end
+
 local function GoUpperSkyInner()
     local t0 = tick()
     SetStatus("Subiendo al cielo (portal)...")
     if SkyPortal(SKY_HIGH, "subir directo") then return true end
     -- Quiza el portal de abajo funciona desde el suelo y nos deja junto a las nubes
-    SkyPortal(SKY_LOW, "ir a zona de nubes")
+    -- Si no estamos en la zona del cielo (ej. nos movieron/tp), ir con el portal del juego.
+    -- Nunca volar desde lejos hasta las nubes (eso causaba el vuelo ultra rapido y el kick).
+    if not InSkyZone() then
+        SkyPortal(SKY_LOW, "ir a zona de nubes")
+        if not InSkyZone() then
+            TPLog("CLOUD | fuera de la zona del cielo y el portal no funciono; no vuelo desde lejos")
+            return false
+        end
+    end
+    -- Si las nubes ya estan despejadas, el portal deja subir sin golpear nada
+    if SkyPortal(SKY_HIGH, "despejado, subir sin golpear") then return true end
 
     local done = {}
     for round = 1, 4 do
@@ -1532,6 +1551,10 @@ local function GoUpperSkyInner()
                 return false
             end
             SetStatus(string.format("Nubes: punto %d/%d (vuelta %d)", si, #CLOUD_SPOTS, round))
+            if not InSkyZone() then
+                TPLog("CLOUD | salimos de la zona del cielo; se aborta")
+                return false
+            end
             TweenTo(CFrame.new(spotPos))
 
             -- Quedarse quieto en el punto
@@ -2176,6 +2199,23 @@ local function CollectSpawnedFruit()
     if not fruit then return false end
 
     FruitTries[fruit] = (FruitTries[fruit] or 0) + 1
+    -- Cielo (Sea 1): si el personaje y la fruta no estan en la misma zona (arriba/abajo),
+    -- usar la puerta (portal) del juego primero. Nunca volar entre cielo superior y suelo.
+    if First_Sea then
+        local fruitUp = handle.Position.Y >= SKY_HIGH_MIN_Y
+        if (hrp.Position.Y >= SKY_HIGH_MIN_Y) ~= fruitUp then
+            StopTween()
+            SetStatus(fruitUp and "Subiendo por la puerta (fruta arriba)..." or "Bajando por la puerta (fruta abajo)...")
+            SkyPortal(fruitUp and SKY_HIGH or SKY_LOW, "fruta " .. tostring(fruit.Name))
+            hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+            if not hrp then return false end
+            if (hrp.Position.Y >= SKY_HIGH_MIN_Y) ~= fruitUp then
+                TPLog("FRUTA | el portal no cambio de zona; no vuelo entre zonas")
+                return false
+            end
+        end
+    end
+
     SetStatus("Recogiendo fruta: " .. tostring(fruit.Name))
     TweenTo(handle.CFrame)
     for _ = 1, 3 do
