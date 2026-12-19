@@ -688,31 +688,31 @@ task.spawn(function()
             local lv   = data.Level.Value
             local beli = data.Beli.Value
             if lv < 50 then return end
-            -- Quantum llama primero "Check" (devuelve ?, nivel, precio) y luego "CheckTime":
-            -- true = lista, string = tiempo restante, nil = desconocido.
-            local c1, c2, c3 = CommF_:InvokeServer("Cousin", "Check", "DLCBoxData")
-            local ready = CommF_:InvokeServer("Cousin", "CheckTime", "DLCBoxData")
-            getgenv().LastFruitRoll = "Check=" .. tostring(c1) .. "/" .. tostring(c2) .. "/" .. tostring(c3)
-                .. " Time=" .. tostring(ready)
-            -- nil: se intenta la compra directa cada 15 s (el servidor responde 1/2/3 si no se puede)
-            if ready == nil then
-                if tick() - (getgenv().LastBlindRoll or 0) < 15 then return end
-                getgenv().LastBlindRoll = tick()
-                ready = true
+            -- El juego ahora usa RF/GachaNetworkRF (caja "ZiolesGacha"), ya no Cousin/DLCBoxData.
+            if tick() - (getgenv().LastGachaTry or 0) < 3 then return end
+            getgenv().LastGachaTry = tick()
+            local net = ReplicatedStorage:WaitForChild("Modules"):WaitForChild("Net")
+            local rf = net:FindFirstChild("RF/GachaNetworkRF")
+            if not rf then
+                getgenv().LastFruitRoll = "no existe RF/GachaNetworkRF"
+                return
             end
-            if ready == true then
-                local res = CommF_:InvokeServer("Cousin", "DLCBoxData")
-                getgenv().LastFruitRoll = "Roll=" .. tostring(res)
-                if res == 1 then
-                    SetStatus("Fruta comprada!")
-                    task.wait(0.5)
-                elseif res == 2 then
-                    SetStatus("Fruta: falta dinero")
-                elseif res == 3 then
-                    SetStatus("Fruta: requiere Lv 50")
-                else
-                    SetStatus("Fruta: respuesta " .. tostring(res))
-                end
+            local chk = rf:InvokeServer({ SpokeNPC = "Blox Fruit Gacha", Context = "Check", BoxName = "ZiolesGacha" })
+            if type(chk) ~= "table" then
+                getgenv().LastFruitRoll = "Check=" .. tostring(chk)
+                return
+            end
+            local cd = chk.Cooldown
+            local cdOk = (not cd) or cd.RequirementMet ~= false
+            getgenv().LastFruitRoll = "Gacha ok=" .. tostring(chk.RequirementsMet)
+                .. " cd=" .. tostring(cdOk)
+                .. " $=" .. tostring(chk.Price and chk.Price.Value)
+            if chk.RequirementsMet == true and cdOk then
+                local r1, r2 = rf:InvokeServer({ Context = "Purchase", BoxName = "ZiolesGacha" })
+                getgenv().LastFruitRoll = "Compra=" .. tostring(r1)
+                    .. " ok=" .. tostring(type(r2) == "table" and r2.RequirementsMet)
+                SetStatus("Fruta: compra enviada")
+                task.wait(1)
             end
         end)
 
@@ -1454,11 +1454,61 @@ local function FarmCurrentQuest()
     end
 end
 
+-- Recoger frutas que aparecen en el mapa (como AutoAfkJoinFruit de Quantum).
+-- Las frutas sueltas son Tools directamente en Workspace. Se vuela hasta ellas,
+-- se toca el Handle y el bloque "Auto guardar frutas" las guarda despues.
+local FruitTries = setmetatable({}, { __mode = "k" })
+local MAX_FRUIT_DIST = 6000   -- ~33 s de vuelo; mas lejos se ignora
+
+local function FindWorldFruit(hrp)
+    local best, bestHandle, bestDist = nil, nil, math.huge
+    for _, child in ipairs(Workspace:GetChildren()) do
+        if child:IsA("Tool") and (child.ToolTip == "Blox Fruit" or string.find(child.Name, "Fruit")) then
+            local handle = child:FindFirstChild("Handle") or child:FindFirstChildWhichIsA("BasePart")
+            if handle and (FruitTries[child] or 0) < 4 then
+                local d = (handle.Position - hrp.Position).Magnitude
+                if d < bestDist and d <= MAX_FRUIT_DIST then
+                    best, bestHandle, bestDist = child, handle, d
+                end
+            end
+        end
+    end
+    return best, bestHandle
+end
+
+local function CollectSpawnedFruit()
+    if tick() < (getgenv().HoldFruitUntil or 0) then return false end
+    local char = LocalPlayer.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if not hrp or not hum or hum.Health <= 0 then return false end
+    local fruit, handle = FindWorldFruit(hrp)
+    if not fruit then return false end
+
+    FruitTries[fruit] = (FruitTries[fruit] or 0) + 1
+    SetStatus("Recogiendo fruta: " .. tostring(fruit.Name))
+    TweenTo(handle.CFrame)
+    for _ = 1, 3 do
+        if not fruit.Parent or fruit.Parent ~= Workspace then break end
+        pcall(function()
+            if firetouchinterest then
+                firetouchinterest(hrp, handle, 0)
+                task.wait(0.1)
+                firetouchinterest(hrp, handle, 1)
+            end
+        end)
+        task.wait(0.3)
+    end
+    getgenv().LastFruitPick = tostring(fruit.Name) .. " -> " .. tostring(fruit.Parent ~= Workspace)
+    return true
+end
+
 -- BUCLE PRINCIPAL SIN BOTONES
 task.spawn(function()
     while IsActive() and task.wait(0.1) do
         local ok, err = pcall(function()
             DetectSea()
+            if CollectSpawnedFruit() then return end
             local lv    = LocalPlayer.Data.Level.Value
             local frags = LocalPlayer.Data.Fragments.Value
 
