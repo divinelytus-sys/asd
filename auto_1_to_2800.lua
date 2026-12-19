@@ -260,6 +260,8 @@ task.spawn(function()
 
                 titleLabel.Text = string.format("%s  •  Lv. %d / %d (%.1f%%)", seaName, lv, MAX_LEVEL, pct * 100)
                 metaLabel.Text = string.format("$%d  |  %d Frags", beli, frags)
+                    .. "  |  Fruta: " .. tostring(getgenv().LastFruitRoll or "-")
+                    .. "  |  Guardar: " .. tostring(getgenv().LastStore or "-")
                 TweenService:Create(barFill, TweenInfo.new(0.35, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
                     Size = UDim2.new(pct, 0, 1, 0)
                 }):Play()
@@ -675,53 +677,83 @@ task.spawn(function()
     end
 end)
 
--- Quantum Random Fruit + Auto Store Fruit (respeta Lv >= 50, habilidades base, CheckTime y Beli)
+-- Fruta aleatoria (Cousin/DLCBoxData, igual que Quantum). El servidor responde:
+-- 1 = comprada, 2 = falta dinero, 3 = requiere Lv 50.
+task.spawn(function()
+    while task.wait(1) do
+        pcall(function()
+            local data = LocalPlayer:FindFirstChild("Data")
+            local char = LocalPlayer.Character
+            if not data or not char then return end
+            local lv   = data.Level.Value
+            local beli = data.Beli.Value
+            if lv < 50 then return end
+            local ready = CommF_:InvokeServer("Cousin", "CheckTime", "DLCBoxData")
+            getgenv().LastFruitRoll = "CheckTime=" .. tostring(ready)
+            if ready == true then
+                local res = CommF_:InvokeServer("Cousin", "DLCBoxData")
+                getgenv().LastFruitRoll = "Roll=" .. tostring(res)
+                if res == 1 then
+                    SetStatus("Fruta comprada!")
+                    task.wait(0.5)
+                elseif res == 2 then
+                    SetStatus("Fruta: falta dinero")
+                elseif res == 3 then
+                    SetStatus("Fruta: requiere Lv 50")
+                else
+                    SetStatus("Fruta: respuesta " .. tostring(res))
+                end
+            end
+        end)
+
+        -- Cerrar ventana del Spinner si aparece (Quantum)
+        pcall(function()
+            local spinnerWindow = LocalPlayer.PlayerGui:FindFirstChild("SpinnerWindow")
+            local closeBtn = spinnerWindow and spinnerWindow:FindFirstChild("AboveSpinner")
+                and spinnerWindow.AboveSpinner:FindFirstChild("Navigation")
+                and spinnerWindow.AboveSpinner.Navigation:FindFirstChild("CloseButton")
+            if closeBtn and closeBtn.Visible then
+                firesignal(closeBtn.Activated)
+            end
+        end)
+    end
+end)
+
+-- Auto guardar frutas (bloque aparte: si falla la compra, esto sigue funcionando)
 task.spawn(function()
     local storeCooldown = {}
     while task.wait(1) do
         pcall(function()
-            local data = LocalPlayer:FindFirstChild("Data")
-            if not data then return end
-            local lv   = data.Level.Value
-            local beli = data.Beli.Value
-
-            -- Regla: solo girar cuando Lv >= 50, habilidades base desbloqueadas, cooldown listo y Beli suficiente
-            local minRollCost = 25000 + math.max(0, lv - 50) * 500
-            if lv >= 50 and CoreAbilitiesUnlocked() and beli >= minRollCost then
-                if CommF_:InvokeServer("Cousin", "CheckTime", "DLCBoxData") == true then
-                    local res = CommF_:InvokeServer("Cousin", "DLCBoxData")
-                    if res == 1 then
-                        task.wait(0.5)
-                    end
-                end
-            end
-
-            -- Cerrar ventana del Spinner si aparece (Quantum)
-            local spinnerWindow = LocalPlayer.PlayerGui:FindFirstChild("SpinnerWindow")
-            if spinnerWindow then
-                local closeBtn = spinnerWindow:FindFirstChild("AboveSpinner")
-                    and spinnerWindow.AboveSpinner:FindFirstChild("Navigation")
-                    and spinnerWindow.AboveSpinner.Navigation:FindFirstChild("CloseButton")
-                if closeBtn and closeBtn.Visible then
-                    pcall(function() firesignal(closeBtn.Activated) end)
-                end
-            end
-
-            -- Auto almacenar cualquier fruta en Backpack, Character o Workspace.Characters (Quantum)
+            -- No guardar mientras se usa una fruta para Trevor
+            if tick() < (getgenv().HoldFruitUntil or 0) then return end
             local charModel = Workspace:FindFirstChild("Characters") and Workspace.Characters:FindFirstChild(LocalPlayer.Name)
             for _, container in ipairs({ LocalPlayer.Backpack, LocalPlayer.Character, charModel }) do
                 if container then
                     for _, child in ipairs(container:GetChildren()) do
                         if child:IsA("Tool") and string.find(child.Name, "Fruit") then
                             local key = child:GetAttribute("OriginalName") or child.Name:match("^(.-)%-") or child.Name
-                            local lastTry = storeCooldown[key] or 0
-                            if tick() - lastTry > 45 then
-                                local ok = CommF_:InvokeServer("StoreFruit", key, child)
-                                task.wait(0.25)
-                                if not child:IsDescendantOf(game) or child.Parent == nil or ok == true then
+                            if tick() - (storeCooldown[key] or 0) > 45 then
+                                local ok, res = pcall(function()
+                                    return CommF_:InvokeServer("StoreFruit", key, child)
+                                end)
+                                -- Reintento: si esta equipada, desequipar y probar con el nombre completo
+                                if res ~= true and child.Parent ~= nil then
+                                    pcall(function()
+                                        local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+                                        if hum then hum:UnequipTools() end
+                                    end)
+                                    task.wait(0.2)
+                                    ok, res = pcall(function()
+                                        return CommF_:InvokeServer("StoreFruit", child.Name, child)
+                                    end)
+                                end
+                                getgenv().LastStore = key .. " => " .. tostring(ok) .. "/" .. tostring(res)
+                                task.wait(0.3)
+                                if not child:IsDescendantOf(game) or child.Parent == nil or res == true then
                                     storeCooldown[key] = nil
                                 else
                                     storeCooldown[key] = tick()
+                                    SetStatus("No pude guardar " .. tostring(key) .. " (" .. tostring(res) .. ")")
                                 end
                             end
                         end
@@ -923,11 +955,29 @@ local function FindMobCFrame(mon, nearCF)
 end
 
 -- Sin tp entre islas: todo se recorre volando (TweenSpeed = 180 studs/s).
--- Unica excepcion: Submerged Island, que no tiene ruta volando (solo por el submarino).
+-- Excepciones: Fishman Island (portal del juego) y Submerged Island (submarino).
 local function EnsureIsland(e)
     local char = LocalPlayer.Character
     local hrp = char and char:FindFirstChild("HumanoidRootPart")
     if not hrp or not e then return end
+    -- Fishman Island: unico lugar de Sea 1 que usa el portal del juego (ida y vuelta).
+    -- Coordenadas exactas de Quantum (tbl9.Sea_1).
+    if First_Sea then
+        local inFishman   = hrp.Position.X > 50000
+        local wantFishman = (e.mon == "Fishman Warrior" or e.mon == "Fishman Commando")
+        if wantFishman ~= inFishman and tick() - (getgenv().LastPortalTry or 0) > 5 then
+            getgenv().LastPortalTry = tick()
+            StopTween()
+            local dest = wantFishman and Vector3.new(61163.85, 11.76, 1819.78)
+                                      or Vector3.new(3876.28, 35.11, -1939.32)
+            SetStatus(wantFishman and "Entrando a Fishman Island..." or "Saliendo de Fishman Island...")
+            local ok, res = pcall(function() return CommF_:InvokeServer("requestEntrance", dest) end)
+            getgenv().LastPortal = tostring(ok) .. "/" .. tostring(res)
+            task.wait(0.5)
+            pcall(function() hrp.CFrame = hrp.CFrame + Vector3.new(0, 20, 0) end)
+            task.wait(1)
+        end
+    end
     if Third_Sea and SUBMERGED_MOBS[e.mon] then
         if hrp.Position.Y > -500 then
             TweenTo(CFrame.new(-16269.1016, 29.5177539, 1372.3204))
@@ -1229,6 +1279,7 @@ local function HandleSea2ToSea3()
 
     -- Bartilo == 3 -> Trevor + Don Swan + rip_indra
     if CommF_:InvokeServer("TalkTrevor", "1") ~= 0 then
+        getgenv().HoldFruitUntil = tick() + 40
         local fruitForTrevor = nil
         local excludedHighValue = {
             "Magnet", "Kitsune", "Dragon", "Leopard", "Yeti",
@@ -1271,6 +1322,7 @@ local function HandleSea2ToSea3()
             end
         end
         if not fruitForTrevor then
+            getgenv().HoldFruitUntil = 0
             SetStatus("Esperando fruta $1M+ para Trevor (farmeando)...")
             return false
         end
@@ -1280,6 +1332,7 @@ local function HandleSea2ToSea3()
         CommF_:InvokeServer("TalkTrevor", "1")
         CommF_:InvokeServer("TalkTrevor", "2")
         CommF_:InvokeServer("TalkTrevor", "3")
+        getgenv().HoldFruitUntil = 0
         return true
     end
 
