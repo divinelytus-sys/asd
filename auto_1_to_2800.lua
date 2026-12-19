@@ -1379,12 +1379,29 @@ local function FarmCurrentQuest()
 
     -- Estipular mision PRIMERO: no hacer nada hasta tener la mision activa
     if not HasQuestActive(NameMon) then
+        local mainGui = LocalPlayer.PlayerGui:FindFirstChild("Main")
+        local qGui = mainGui and mainGui:FindFirstChild("Quest")
+        if qGui and qGui.Visible then
+            pcall(function() CommF_:InvokeServer("AbandonQuest") end)
+            task.wait(0.2)
+        end
+
         SetStatus("Tomando mision: " .. tostring(NameQuest) .. "...")
         TweenTo(CFrameQ)
+        pcall(function() CommF_:InvokeServer("SetSpawnPoint") end)
         CommF_:InvokeServer("StartQuest", NameQuest, QuestLv)
-        task.wait(0.35)
+
+        for _ = 1, 10 do
+            if HasQuestActive(NameMon) then break end
+            task.wait(0.1)
+        end
         if not HasQuestActive(NameMon) then
-            return
+            CommF_:InvokeServer("StartQuest", NameQuest, QuestLv)
+            task.wait(0.3)
+            if not HasQuestActive(NameMon) then
+                SetStatus("No se pudo tomar mision: " .. tostring(NameQuest))
+                return
+            end
         end
     end
 
