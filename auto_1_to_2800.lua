@@ -4,10 +4,11 @@
 -- Sin botones: detecta Team, Sea, Nivel, Estilo, Frutas, Raids y Misiones solo.
 --====================================================================
 
-if getgenv().Auto1To2800Running then
-    return
+getgenv().Auto1To2800Token = (getgenv().Auto1To2800Token or 0) + 1
+local MY_TOKEN = getgenv().Auto1To2800Token
+local function IsActive()
+    return getgenv().Auto1To2800Token == MY_TOKEN
 end
-getgenv().Auto1To2800Running = true
 
 repeat task.wait() until game:IsLoaded() and game.Players.LocalPlayer:FindFirstChild("DataLoaded")
 
@@ -49,7 +50,7 @@ local CommE_ = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("CommE")
 
 -- Configuracion interna automatica
 local TweenSpeed      = 280
-local PosY            = 20
+local PosY            = 14
 local BringRadius     = 300
 local FastAttackDelay = 0.25
 local MAX_LEVEL       = 2800
@@ -507,7 +508,7 @@ local function TweenTo(targetCFrame)
         ActiveTween = nil
     end
     local dist = (hrp.Position - targetCFrame.Position).Magnitude
-    if dist <= 18 then
+    if dist <= 28 then
         hrp.CFrame = targetCFrame
         return
     end
@@ -1331,9 +1332,10 @@ local function FarmCurrentQuest()
     if not NameQuest or not CFrameQ or not CFrameMon then return end
     SetStatus("Farmeando " .. tostring(Ms) .. " (" .. tostring(NameQuest) .. ")")
 
-    local qGui = LocalPlayer.PlayerGui.Main.Quest
-    local qTitle = qGui.Container.QuestTitle.Title.Text or ""
-    if not qGui.Visible or not string.find(qTitle, NameMon, 1, true) then
+    local qGui = LocalPlayer.PlayerGui:FindFirstChild("Main") and LocalPlayer.PlayerGui.Main:FindFirstChild("Quest")
+    local qTitleObj = qGui and qGui:FindFirstChild("Container") and qGui.Container:FindFirstChild("QuestTitle") and qGui.Container.QuestTitle:FindFirstChild("Title")
+    local qTitle = (qTitleObj and qTitleObj.Text) or ""
+    if qGui and (not qGui.Visible or not string.find(qTitle, NameMon, 1, true)) then
         TweenTo(CFrameQ)
         CommF_:InvokeServer("StartQuest", NameQuest, QuestLv)
         task.wait(0.2)
@@ -1356,8 +1358,8 @@ end
 
 -- BUCLE PRINCIPAL SIN BOTONES
 task.spawn(function()
-    while task.wait(0.1) do
-        pcall(function()
+    while IsActive() and task.wait(0.1) do
+        local ok, err = pcall(function()
             DetectSea()
             local lv    = LocalPlayer.Data.Level.Value
             local frags = LocalPlayer.Data.Fragments.Value
@@ -1397,5 +1399,8 @@ task.spawn(function()
                 end
             end
         end)
+        if not ok then
+            SetStatus("ERR: " .. tostring(err))
+        end
     end
 end)
