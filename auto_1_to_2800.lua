@@ -437,6 +437,11 @@ local function TweenTo(targetCFrame)
         bv.Velocity = Vector3.new(0, 0, 0)
         bv.Parent = hrp
     end
+    -- Viaje largo (a otra isla): levantar vuelo 28 studs antes de avanzar
+    if dist > 500 then
+        hrp.CFrame = hrp.CFrame + Vector3.new(0, 28, 0)
+        dist = (hrp.Position - targetCFrame.Position).Magnitude
+    end
     local info = TweenInfo.new(dist / math.max(TweenSpeed, 1), Enum.EasingStyle.Linear, Enum.EasingDirection.Out)
     ActiveTween = TweenService:Create(hrp, info, { CFrame = targetCFrame })
     ActiveTween:Play()
@@ -971,20 +976,28 @@ local function EnsureIsland(e)
     local hrp = char and char:FindFirstChild("HumanoidRootPart")
     if not hrp or not e then return end
     -- Fishman Island: unico lugar de Sea 1 que usa el portal del juego (ida y vuelta).
-    -- Coordenadas exactas de Quantum (tbl9.Sea_1).
     if First_Sea then
         local inFishman   = hrp.Position.X > 50000
         local wantFishman = (e.mon == "Fishman Warrior" or e.mon == "Fishman Commando")
         if wantFishman ~= inFishman and tick() - (getgenv().LastPortalTry or 0) > 5 then
             getgenv().LastPortalTry = tick()
             StopTween()
-            local dest = wantFishman and Vector3.new(61163.85, 11.76, 1819.78)
-                                      or Vector3.new(3876.28, 35.11, -1939.32)
+            -- Coordenadas exactas capturadas del juego (remote spy)
+            local dest = wantFishman and Vector3.new(61163.85, 11.68, 1819.78)
+                                      or Vector3.new(3864.69, 6.74, -1926.21)
             SetStatus(wantFishman and "Entrando a Fishman Island..." or "Saliendo de Fishman Island...")
             local ok, res = pcall(function() return CommF_:InvokeServer("requestEntrance", dest) end)
             getgenv().LastPortal = tostring(ok) .. "/" .. tostring(res)
             task.wait(0.5)
-            pcall(function() hrp.CFrame = hrp.CFrame + Vector3.new(0, 20, 0) end)
+            -- Si el servidor acepto pero no nos movio, nos colocamos en la posicion devuelta
+            pcall(function()
+                local target = (typeof(res) == "Vector3") and res or dest
+                if (hrp.Position - target).Magnitude > 300 then
+                    hrp.CFrame = CFrame.new(target + Vector3.new(0, 20, 0))
+                else
+                    hrp.CFrame = hrp.CFrame + Vector3.new(0, 20, 0)
+                end
+            end)
             task.wait(1)
         end
     end
