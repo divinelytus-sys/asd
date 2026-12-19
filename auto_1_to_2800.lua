@@ -1932,25 +1932,48 @@ local function GoBuyMelee(m)
     getgenv().LastMeleeBuy = m.name .. " -> " .. tostring(FindMeleeTool(m) ~= nil)
 end
 
--- Revisa (cada 20 s) si falta algun estilo del Sea actual que ya se pueda comprar
-local function MaybeBuyMelees()
-    if tick() < (getgenv().NextMeleeCheck or 0) then return false end
-    getgenv().NextMeleeCheck = tick() + 20
+-- Siguiente estilo del Sea actual que ya se puede comprar (nil si no hay)
+local function NextBuyCandidate()
     local sea = First_Sea and 1 or (Second_Sea and 2 or 3)
     local data = LocalPlayer:FindFirstChild("Data")
-    local beli = data and data:FindFirstChild("Beli") and tonumber(data.Beli.Value) or 0
-    local frags = data and data:FindFirstChild("Fragments") and tonumber(data.Fragments.Value) or 0
+    local beliV = data and data:FindFirstChild("Beli")
+    local fragV = data and data:FindFirstChild("Fragments")
+    -- Si no se puede leer el dinero, no se bloquea la compra (el servidor decide)
+    local beli  = beliV and tonumber(beliV.Value) or nil
+    local frags = fragV and tonumber(fragV.Value) or nil
+    local info
     for _, m in ipairs(MELEES) do
-        if m.sea == sea and not FindMeleeTool(m)
-           and tick() >= (MeleeBuyNext[m.name] or 0)
-           and beli >= (m.beli or 0) and frags >= (m.frags or 0)
-           and MeleePrereqsOk(m) then
-            MeleeBuyNext[m.name] = tick() + MELEE_BUY_COOLDOWN
-            GoBuyMelee(m)
-            return true
+        if m.sea == sea and not FindMeleeTool(m) then
+            if tick() < (MeleeBuyNext[m.name] or 0) then
+                info = info or (m.name .. ": esperando para reintentar")
+            elseif beli and beli < (m.beli or 0) then
+                info = info or (m.name .. ": falta beli (" .. beli .. "/" .. (m.beli or 0) .. ")")
+            elseif frags and frags < (m.frags or 0) then
+                info = info or (m.name .. ": faltan fragmentos (" .. frags .. "/" .. (m.frags or 0) .. ")")
+            elseif not MeleePrereqsOk(m) then
+                info = info or (m.name .. ": faltan estilos previos")
+            else
+                return m
+            end
         end
     end
-    return false
+    getgenv().MeleeBuyInfo = info or "nada que comprar en este Sea"
+    return nil
+end
+
+-- Prioridad ALTA: si hay un estilo para comprar, se va a comprar antes de seguir farmeando
+local function MaybeBuyMelees()
+    local m = NextBuyCandidate()
+    if not m then
+        if tick() - (getgenv().LastMeleeInfoLog or 0) > 60 then
+            getgenv().LastMeleeInfoLog = tick()
+            TPLog("MELEE | sin compra: " .. tostring(getgenv().MeleeBuyInfo))
+        end
+        return false
+    end
+    MeleeBuyNext[m.name] = tick() + MELEE_BUY_COOLDOWN
+    GoBuyMelee(m)
+    return true
 end
 
 local FruitTries = setmetatable({}, { __mode = "k" })
@@ -2007,7 +2030,7 @@ local function KillTargetMob(mob, requireQuestMon)
         -- Prioridad: fruta suelta. Se sale del ataque; el bucle principal va por ella y luego vuelve al farm
         if tick() >= nextFruitCheck then
             nextFruitCheck = tick() + 0.5
-            if FruitAvailable() then break end
+            if FruitAvailable() or NextBuyCandidate() then break end
         end
         local desiredStyle = GetMeleeStyle()
         EquipWeapon(desiredStyle)
