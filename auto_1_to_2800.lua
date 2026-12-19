@@ -624,6 +624,54 @@ local function StopTween()
     end
 end
 
+--====================================================================
+-- LOG DE TELEPORTS / VIAJES  ->  TPLog_<cuenta>.txt
+-- Registra origen, destino, distancia, tiempo estimado vs real, mision y estado.
+-- getgenv().TPSummary() imprime/guarda el resumen por mision (tiempo total de viaje).
+--====================================================================
+local TP_LOG_FILE = "TPLog_" .. string.gsub(LocalPlayer.Name, "[^%w_%-]", "_") .. ".txt"
+local TP_LOG_MIN  = 100          -- solo registra tweens de >= 100 studs (0 = todos)
+local TPStats     = {}
+
+local function TPLog(msg)
+    pcall(function()
+        if not writefile then return end
+        local line = os.date("%H:%M:%S") .. " | " .. tostring(msg) .. "\n"
+        if appendfile and isfile and isfile(TP_LOG_FILE) then
+            appendfile(TP_LOG_FILE, line)
+        else
+            writefile(TP_LOG_FILE, line)
+        end
+    end)
+end
+
+local function TPStat(key, dist, secs)
+    local s = TPStats[key]
+    if not s then
+        s = { n = 0, dist = 0, secs = 0, maxSecs = 0 }
+        TPStats[key] = s
+    end
+    s.n += 1
+    s.dist += dist
+    s.secs += secs
+    if secs > s.maxSecs then s.maxSecs = secs end
+end
+
+getgenv().TPSummary = function()
+    local rows = {}
+    for k, s in pairs(TPStats) do table.insert(rows, { k = k, s = s }) end
+    table.sort(rows, function(a, b) return a.s.secs > b.s.secs end)
+    TPLog("===== RESUMEN (ordenado por tiempo total de viaje) =====")
+    for _, r in ipairs(rows) do
+        local line = string.format("%s | viajes=%d | dist=%.0f | tiempo=%.1fs | max=%.1fs | prom=%.1fs",
+            r.k, r.s.n, r.s.dist, r.s.secs, r.s.maxSecs, r.s.secs / r.s.n)
+        print(line)
+        TPLog(line)
+    end
+end
+
+local function V3(v) return string.format("(%.0f,%.0f,%.0f)", v.X, v.Y, v.Z) end
+
 local function TweenTo(targetCFrame)
     local char = LocalPlayer.Character
     local hrp = char and char:FindFirstChild("HumanoidRootPart")
@@ -643,10 +691,22 @@ local function TweenTo(targetCFrame)
         bv.Velocity = Vector3.new(0, 0, 0)
         bv.Parent = hrp
     end
-    local info = TweenInfo.new(dist / math.max(TweenSpeed, 1), Enum.EasingStyle.Linear, Enum.EasingDirection.Out)
-    ActiveTween = TweenService:Create(hrp, info, { CFrame = targetCFrame })
-    ActiveTween:Play()
-    ActiveTween.Completed:Wait()
+    local est = dist / math.max(TweenSpeed, 1)
+    local info = TweenInfo.new(est, Enum.EasingStyle.Linear, Enum.EasingDirection.Out)
+    local fromPos = hrp.Position
+    local t0 = tick()
+    local tw = TweenService:Create(hrp, info, { CFrame = targetCFrame })
+    ActiveTween = tw
+    tw:Play()
+    local state = tw.Completed:Wait()
+    if dist >= TP_LOG_MIN then
+        local real = tick() - t0
+        local key = tostring(NameQuest or "?") .. " / " .. tostring(Ms or "?")
+        TPLog(string.format("TWEEN %s | %s | quest=%s | dist=%.0f | est=%.1fs | real=%.1fs | %s -> %s | lv=%s",
+            tostring(state):gsub("Enum.PlaybackState.", ""), tostring(CurrentStatusText), key, dist, est, real,
+            V3(fromPos), V3(targetCFrame.Position), tostring(LocalPlayer.Data.Level.Value)))
+        if state == Enum.PlaybackState.Completed then TPStat(key, dist, real) end
+    end
     if hrp:FindFirstChild("BodyClip") then
         hrp.BodyClip:Destroy()
     end
@@ -1222,10 +1282,133 @@ end
 
 -- Sin tp entre islas: todo se recorre volando (TweenSpeed = 180 studs/s).
 -- Excepciones: Fishman Island (portal del juego) y Submerged Island (submarino).
+--====================================================================
+-- CIELO (Sea 1): romper nubes con los punos y subir/bajar con el portal del juego
+-- Coordenadas tomadas del remote spy (CommF_ "requestEntrance"):
+--   SKY_LOW  = zona de las nubes / Sky     SKY_HIGH = Sky2 (isla alta)
+--====================================================================
+local SKY_LOW        = Vector3.new(-4166.61, 1093.70, -347.16)
+local SKY_HIGH       = Vector3.new(-6023.58, 5469.72, 2203.31)
+local SKY_HIGH_MIN_Y = 4500
+-- Mobs que viven arriba (si ya estas arriba, no bajar)
+local UPPER_SKY_MOBS = { ["Shanda"] = true, ["Royal Squad"] = true, ["Royal Soldier"] = true }
+-- Solo SkyExp1Quest (Shanda) necesita romper nubes para subir; Royal Squad/Soldier ya te agarran arriba
+local SKY_CLIMB_MOBS = { ["Shanda"] = true }
+
+-- Portal del juego: el servidor devuelve el Vector3 si lo acepta
+local function SkyPortal(dest, label)
+    local ok, res = pcall(function() return CommF_:InvokeServer("requestEntrance", dest) end)
+    TPLog("PORTAL Sky | " .. label .. " | ok=" .. tostring(ok) .. " res=" .. tostring(res))
+    if ok and typeof(res) == "Vector3" then
+        task.wait(0.5)
+        local h = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+        -- Igual que Fishman: si el servidor acepto pero no nos movio, nos colocamos en la posicion devuelta
+        if h and (h.Position - res).Magnitude > 300 then
+            h.CFrame = CFrame.new(res + Vector3.new(0, 20, 0))
+        end
+        task.wait(0.5)
+        return true
+    end
+    return false
+end
+
+-- Nubes de Workspace.Map.Sky ordenadas por cercania al punto de entrada
+local function GetClouds(tried)
+    local list = {}
+    local map = Workspace:FindFirstChild("Map")
+    local sky = map and map:FindFirstChild("Sky")
+    if not sky then return list end
+    for _, v in ipairs(sky:GetDescendants()) do
+        if v:IsA("BasePart") and v.Name == "cloud" and not tried[v] then
+            table.insert(list, v)
+        end
+    end
+    table.sort(list, function(a, b)
+        return (a.Position - SKY_LOW).Magnitude < (b.Position - SKY_LOW).Magnitude
+    end)
+    return list
+end
+
+-- Mismo remote que el spy: RegisterAttack(delay, combo 1-4) + RegisterHit(nube)
+local function HitCloud(cloud, combo)
+    local net = ReplicatedStorage:FindFirstChild("Modules") and ReplicatedStorage.Modules:FindFirstChild("Net")
+    local regAttack = net and net:FindFirstChild("RE/RegisterAttack")
+    local regHit    = net and net:FindFirstChild("RE/RegisterHit")
+    if not regAttack or not regHit then return end
+    regAttack:FireServer(combo == 4 and 1 or 0.5, combo)
+    regHit:FireServer(cloud)
+    pcall(function()
+        local tool = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Tool")
+        if tool then tool:Activate() end
+    end)
+end
+
+local function GoUpperSky()
+    local t0 = tick()
+    SetStatus("Subiendo al cielo (portal)...")
+    if SkyPortal(SKY_HIGH, "subir directo") then return true end
+    -- Quiza el portal de abajo funciona desde el suelo y nos deja junto a las nubes
+    SkyPortal(SKY_LOW, "ir a zona de nubes")
+
+    local tried = {}
+    while IsActive() and tick() - t0 < 120 do
+        local clouds = GetClouds(tried)
+        local cloud = clouds[1]
+        if not cloud then break end
+        SetStatus("Rompiendo nubes para subir...")
+        TPLog("CLOUD | objetivo " .. V3(cloud.Position) .. " | nubes restantes=" .. #clouds)
+        TweenTo(CFrame.new(cloud.Position + Vector3.new(0, 8, 0)))
+
+        local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+        local bv
+        if hrp then
+            bv = hrp:FindFirstChild("BodyClip") or Instance.new("BodyVelocity")
+            bv.Name = "BodyClip"
+            bv.MaxForce = Vector3.new(1e9, 1e9, 1e9)
+            bv.Velocity = Vector3.zero
+            bv.Parent = hrp
+        end
+        EquipWeapon("Combat")
+        local combo = 0
+        local success = false
+        for i = 1, 24 do   -- ~10 s por nube (0.4 s por golpe)
+            if not IsActive() or not cloud.Parent then break end
+            combo = combo % 4 + 1
+            HitCloud(cloud, combo)
+            task.wait(ATTACK_INTERVAL)
+            if i % 6 == 0 and SkyPortal(SKY_HIGH, "reintento tras golpes (nube " .. i .. ")") then
+                success = true
+                break
+            end
+        end
+        if bv and bv.Parent then bv:Destroy() end
+        if success then return true end
+        tried[cloud] = true
+    end
+    TPLog("CLOUD | no se logro subir en " .. string.format("%.0f", tick() - t0) .. "s")
+    return false
+end
+
 local function EnsureIsland(e)
     local char = LocalPlayer.Character
     local hrp = char and char:FindFirstChild("HumanoidRootPart")
     if not hrp or not e then return end
+    -- Cielo de Sea 1: Shanda / Royal Squad / Royal Soldier estan arriba; el resto abajo
+    if First_Sea then
+        local isUpper = hrp.Position.Y >= SKY_HIGH_MIN_Y
+        if SKY_CLIMB_MOBS[e.mon] and not isUpper then
+            StopTween()
+            GoUpperSky()
+            hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+            if not hrp then return end
+        elseif not UPPER_SKY_MOBS[e.mon] and isUpper then
+            StopTween()
+            SetStatus("Bajando del cielo (portal)...")
+            SkyPortal(SKY_LOW, "bajar")
+            hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+            if not hrp then return end
+        end
+    end
     -- Fishman Island: unico lugar de Sea 1 que usa el portal del juego (ida y vuelta).
     if First_Sea then
         local inFishman   = hrp.Position.X > 50000
@@ -1239,6 +1422,7 @@ local function EnsureIsland(e)
             SetStatus(wantFishman and "Entrando a Fishman Island..." or "Saliendo de Fishman Island...")
             local ok, res = pcall(function() return CommF_:InvokeServer("requestEntrance", dest) end)
             getgenv().LastPortal = tostring(ok) .. "/" .. tostring(res)
+            TPLog("PORTAL Fishman | " .. (wantFishman and "entrar" or "salir") .. " | ok=" .. tostring(ok) .. " res=" .. tostring(res) .. " | from=" .. V3(hrp.Position))
             task.wait(0.5)
             -- Si el servidor acepto pero no nos movio, nos colocamos en la posicion devuelta
             pcall(function()
@@ -1256,6 +1440,7 @@ local function EnsureIsland(e)
         if hrp.Position.Y > -500 then
             TweenTo(CFrame.new(-16269.1016, 29.5177539, 1372.3204))
             task.wait(0.5)
+            TPLog("PORTAL Submerged | viaje en submarino | mob=" .. tostring(e.mon) .. " | from=" .. V3(hrp.Position))
             pcall(function()
                 local net = ReplicatedStorage:WaitForChild("Modules"):WaitForChild("Net")
                 for _ = 1, 2 do
@@ -1699,6 +1884,13 @@ local function FarmCurrentQuest()
         end
 
         SetStatus("Tomando mision: " .. tostring(NameQuest) .. "...")
+        do
+            local hrpQ = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+            TPLog(string.format("QUEST %s(%s) mob=%s | lv=%s | NPC=%s | MOB=%s | NPC->MOB=%.0f studs | jugador->NPC=%.0f studs",
+                tostring(NameQuest), tostring(QuestLv), tostring(Ms), tostring(LocalPlayer.Data.Level.Value),
+                V3(CFrameQ.Position), V3(CFrameMon.Position), (CFrameQ.Position - CFrameMon.Position).Magnitude,
+                hrpQ and (hrpQ.Position - CFrameQ.Position).Magnitude or -1))
+        end
         TweenTo(CFrameQ)
         pcall(function() CommF_:InvokeServer("SetSpawnPoint") end)
         CommF_:InvokeServer("StartQuest", NameQuest, QuestLv)
