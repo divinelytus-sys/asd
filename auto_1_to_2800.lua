@@ -688,8 +688,18 @@ task.spawn(function()
             local lv   = data.Level.Value
             local beli = data.Beli.Value
             if lv < 50 then return end
+            -- Quantum llama primero "Check" (devuelve ?, nivel, precio) y luego "CheckTime":
+            -- true = lista, string = tiempo restante, nil = desconocido.
+            local c1, c2, c3 = CommF_:InvokeServer("Cousin", "Check", "DLCBoxData")
             local ready = CommF_:InvokeServer("Cousin", "CheckTime", "DLCBoxData")
-            getgenv().LastFruitRoll = "CheckTime=" .. tostring(ready)
+            getgenv().LastFruitRoll = "Check=" .. tostring(c1) .. "/" .. tostring(c2) .. "/" .. tostring(c3)
+                .. " Time=" .. tostring(ready)
+            -- nil: se intenta la compra directa cada 15 s (el servidor responde 1/2/3 si no se puede)
+            if ready == nil then
+                if tick() - (getgenv().LastBlindRoll or 0) < 15 then return end
+                getgenv().LastBlindRoll = tick()
+                ready = true
+            end
             if ready == true then
                 local res = CommF_:InvokeServer("Cousin", "DLCBoxData")
                 getgenv().LastFruitRoll = "Roll=" .. tostring(res)
