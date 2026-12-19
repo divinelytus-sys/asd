@@ -49,7 +49,9 @@ local CommF_ = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("CommF_")
 local CommE_ = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("CommE")
 
 -- Configuracion interna automatica
-local TweenSpeed      = 240   -- studs/s de vuelo (antes 180). Si hay kick por velocidad, bajar a 200
+local TweenSpeedMin   = 150
+local TweenSpeedMax   = 180
+local TweenSpeed      = 165   -- vuelo recto siempre entre 150 y 180 studs/s
 local PosY            = 16
 local BringRadius     = 150
 local FastAttackDelay = 0.25
@@ -774,7 +776,8 @@ local function TweenTo(targetCFrame)
         bv.Velocity = Vector3.new(0, 0, 0)
         bv.Parent = hrp
     end
-    local est = dist / math.max(TweenSpeed, 1)
+    local speed = math.clamp(TweenSpeed, TweenSpeedMin, TweenSpeedMax)
+    local est = dist / speed
     local info = TweenInfo.new(est, Enum.EasingStyle.Linear, Enum.EasingDirection.Out)
     local fromPos = hrp.Position
     local t0 = tick()
@@ -1409,19 +1412,16 @@ local UPPER_SKY_MOBS = { ["Shanda"] = true, ["Royal Squad"] = true, ["Royal Sold
 -- Solo SkyExp1Quest (Shanda) necesita romper nubes para subir; Royal Squad/Soldier ya te agarran arriba
 local SKY_CLIMB_MOBS = { ["Shanda"] = true }
 
--- Portal del juego: el servidor devuelve el Vector3 si lo acepta
+-- Portal del juego: el servidor devuelve el Vector3 si lo acepta (sin tp instantaneo de CFrame)
 local function SkyPortal(dest, label)
     local ok, res = pcall(function() return CommF_:InvokeServer("requestEntrance", dest) end)
     TPLog("PORTAL Sky | " .. label .. " | ok=" .. tostring(ok) .. " res=" .. tostring(res))
     if ok and typeof(res) == "Vector3" then
-        task.wait(0.5)
+        task.wait(0.8)
         local h = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-        -- Igual que Fishman: si el servidor acepto pero no nos movio, nos colocamos en la posicion devuelta
-        if h and (h.Position - res).Magnitude > 300 then
-            h.CFrame = CFrame.new(res + Vector3.new(0, 20, 0))
+        if h and (h.Position - res).Magnitude <= 300 then
+            return true
         end
-        task.wait(0.5)
-        return true
     end
     return false
 end
@@ -1549,9 +1549,12 @@ local function GoUpperSkyInner()
     -- Si no estamos en la zona del cielo (ej. nos movieron/tp), ir con el portal del juego.
     -- Nunca volar desde lejos hasta las nubes (eso causaba el vuelo ultra rapido y el kick).
     if not InSkyZone() then
-        SkyPortal(SKY_LOW, "ir a zona de nubes")
+        if not SkyPortal(SKY_LOW, "ir a zona de nubes") and not InSkyZone() then
+            SetStatus("Volando recto a la zona de nubes...")
+            TweenTo(CFrame.new(SKY_LOW))
+        end
         if not InSkyZone() then
-            TPLog("CLOUD | fuera de la zona del cielo y el portal no funciono; no vuelo desde lejos")
+            TPLog("CLOUD | no pude llegar a la zona de nubes")
             return false
         end
     end
@@ -2102,15 +2105,44 @@ end
 local FruitTries = setmetatable({}, { __mode = "k" })
 local MAX_FRUIT_DIST = 12000  -- ~66 s de vuelo; mas lejos se ignora
 
+local function IsSpawnedFruitObj(obj)
+    if not obj then return false end
+    local n = obj.Name
+    if string.find(n, "Dealer") or string.find(n, "Tree") or string.find(n, "Spawner") then
+        return false
+    end
+    if obj:IsA("Tool") then
+        return obj.ToolTip == "Blox Fruit" or string.find(n, "Fruit", 1, true) ~= nil
+    elseif obj:IsA("Model") then
+        -- Frutas que spawnean naturalmente suelen ser Model ("Fruit " o "<Nombre> Fruit") con Handle/TouchInterest
+        if n == "Fruit " or string.find(n, "Fruit", 1, true) then
+            local part = obj:FindFirstChild("Handle") or obj:FindFirstChild("Fruit") or obj.PrimaryPart
+            if part and part:IsA("BasePart") then
+                return not obj:FindFirstChildOfClass("Humanoid")
+            end
+        end
+    end
+    return false
+end
+
 local function FindWorldFruit(hrp)
     local best, bestHandle, bestDist = nil, nil, math.huge
-    for _, child in ipairs(Workspace:GetChildren()) do
-        if child:IsA("Tool") and (child.ToolTip == "Blox Fruit" or string.find(child.Name, "Fruit")) then
-            local handle = child:FindFirstChild("Handle") or child:FindFirstChildWhichIsA("BasePart")
-            if handle and (FruitTries[child] or 0) < 4 then
-                local d = (handle.Position - hrp.Position).Magnitude
-                if d < bestDist and d <= MAX_FRUIT_DIST then
-                    best, bestHandle, bestDist = child, handle, d
+    local containers = { Workspace }
+    local fruitsFolder = Workspace:FindFirstChild("Fruits")
+    if fruitsFolder then table.insert(containers, fruitsFolder) end
+
+    for _, container in ipairs(containers) do
+        for _, child in ipairs(container:GetChildren()) do
+            if IsSpawnedFruitObj(child) and (FruitTries[child] or 0) < 4 then
+                local handle = child:FindFirstChild("Handle")
+                    or child:FindFirstChild("Fruit")
+                    or (child:IsA("Model") and child.PrimaryPart)
+                    or child:FindFirstChildWhichIsA("BasePart")
+                if handle and handle:IsA("BasePart") then
+                    local d = (handle.Position - hrp.Position).Magnitude
+                    if d < bestDist and d <= MAX_FRUIT_DIST then
+                        best, bestHandle, bestDist = child, handle, d
+                    end
                 end
             end
         end
@@ -2557,12 +2589,17 @@ local function CollectSpawnedFruit()
         local fruitUp = handle.Position.Y >= SKY_HIGH_MIN_Y
         if (hrp.Position.Y >= SKY_HIGH_MIN_Y) ~= fruitUp then
             StopTween()
-            SetStatus(fruitUp and "Subiendo por la puerta (fruta arriba)..." or "Bajando por la puerta (fruta abajo)...")
-            SkyPortal(fruitUp and SKY_HIGH or SKY_LOW, "fruta " .. tostring(fruit.Name))
+            if fruitUp then
+                SetStatus("Subiendo por nubes (fruta arriba)...")
+                if not GoUpperSky() then return false end
+            else
+                SetStatus("Bajando por la puerta (fruta abajo)...")
+                SkyPortal(SKY_LOW, "fruta " .. tostring(fruit.Name))
+            end
             hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
             if not hrp then return false end
             if (hrp.Position.Y >= SKY_HIGH_MIN_Y) ~= fruitUp then
-                TPLog("FRUTA | el portal no cambio de zona; no vuelo entre zonas")
+                TPLog("FRUTA | no se pudo cambiar de zona; no vuelo entre zonas")
                 return false
             end
         end
@@ -2570,8 +2607,8 @@ local function CollectSpawnedFruit()
 
     SetStatus("Recogiendo fruta: " .. tostring(fruit.Name))
     TweenTo(handle.CFrame)
-    for _ = 1, 3 do
-        if not fruit.Parent or fruit.Parent ~= Workspace then break end
+    for _ = 1, 4 do
+        if not fruit.Parent or not fruit:IsDescendantOf(Workspace) then break end
         pcall(function()
             if firetouchinterest then
                 firetouchinterest(hrp, handle, 0)
@@ -2581,7 +2618,7 @@ local function CollectSpawnedFruit()
         end)
         task.wait(0.3)
     end
-    getgenv().LastFruitPick = tostring(fruit.Name) .. " -> " .. tostring(fruit.Parent ~= Workspace)
+    getgenv().LastFruitPick = tostring(fruit.Name) .. " -> " .. tostring(not fruit:IsDescendantOf(Workspace))
     return true
 end
 
@@ -2779,10 +2816,13 @@ local function Obs1Step()
             return true
         end
         if lv >= 300 and beli >= 750000 then
-            SetStatus("Comprando Haki de Vision V1 en Upper Skylands...")
+            SetStatus("Subiendo por nubes para comprar Haki de Vision V1...")
             if hrp.Position.Y < SKY_HIGH_MIN_Y then
-                SkyPortal(SKY_HIGH, "subir a comprar Haki de Vision V1")
+                if not GoUpperSky() then
+                    return false
+                end
             end
+            SetStatus("Comprando Haki de Vision V1 en Upper Skylands...")
             TweenTo(CFrame.new(-4607.82, 872.54, -1667.56))
             pcall(function() CommF_:InvokeServer("KenTalk", "Buy") end)
             task.wait(0.5)
@@ -2910,24 +2950,34 @@ local function Obs2Step()
 end
 
 -- BUCLE PRINCIPAL SIN BOTONES
+-- Prioridad: 1. Fruta spawneada (siempre) -> 2. Haki -> 3. Estilos de pelea (Combat no requiere 450) -> 4. Nivel / Sea
 task.spawn(function()
     while IsActive() and task.wait(0.1) do
         local ok, err = pcall(function()
             DetectSea()
+            -- 1. Recolectar frutas spawneadas o tiradas SIEMPRE activo
             if CollectSpawnedFruit() then return end
-            if MaybeBuyMelees() then return end
+
             local lv    = LocalPlayer.Data.Level.Value
             local frags = LocalPlayer.Data.Fragments.Value
 
             if First_Sea then
+                -- 2. Haki de Vision V1 siempre principal
+                if lv >= 200 and Obs1Step() then return end
+
+                -- 3. Estilos de pelea apenas tengas dinero (si es Combat inicial) o maestria >= 450
+                if CoreAbilitiesUnlocked() and MaybeBuyMelees() then return end
+
+                -- 4. Progresion de Sea 1 -> Sea 2 / Farm de nivel
                 if lv >= 700 then
                     HandleSea1ToSea2()
-                elseif Obs1Step() then
-                    return
                 else
                     FarmCurrentQuest()
                 end
             elseif Second_Sea then
+                -- Estilos de pelea apenas tengas dinero/frags y maestria lista
+                if MaybeBuyMelees() then return end
+
                 if lv >= 1200 and not HasTool("Dragon Breath") then
                     if frags >= 1500 then
                         SetStatus("Comprando Dragon Breath...")
@@ -2950,6 +3000,7 @@ task.spawn(function()
                 end
             elseif Third_Sea then
                 if lv >= OBS2_MIN_LEVEL and Obs2Step() then return end
+                if MaybeBuyMelees() then return end
                 if lv < MAX_LEVEL then
                     FarmCurrentQuest()
                 else
