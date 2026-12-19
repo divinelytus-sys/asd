@@ -484,14 +484,39 @@ local function IsTargetMobName(mobName, ms)
 end
 
 local function HasQuestActive(nameMon)
+    local function norm(t) return (tostring(t):lower():gsub("[%-%.']", "")) end
+    local function match(title, name)
+        if not name or name == "" then return false end
+        local n = norm(name)
+        if string.find(title, n, 1, true) then return true end
+        -- singular/plural (Monkeys/Monkey, Bandits/Bandit...)
+        local sg = n:gsub("ies$", "y"):gsub("s$", "")
+        return #sg >= 4 and string.find(title, sg, 1, true) ~= nil
+    end
+
     local main = LocalPlayer.PlayerGui:FindFirstChild("Main")
     local qGui = main and main:FindFirstChild("Quest")
-    local qTitleObj = qGui and qGui:FindFirstChild("Container")
+    if not qGui or qGui.Visible ~= true then return false end
+
+    local qTitleObj = qGui:FindFirstChild("Container")
         and qGui.Container:FindFirstChild("QuestTitle")
         and qGui.Container.QuestTitle:FindFirstChild("Title")
-    local qTitle = (qTitleObj and qTitleObj.Text) or ""
-    local function norm(s) return (tostring(s):lower():gsub("[%-%.]", "")) end
-    return qGui ~= nil and qGui.Visible == true and string.find(norm(qTitle), norm(nameMon), 1, true) ~= nil
+    local rawTitle = (qTitleObj and qTitleObj.Text) or ""
+    getgenv().LastQuestTitle = rawTitle
+    -- quitar tags de texto enriquecido y normalizar
+    local title = norm(rawTitle:gsub("<[^>]+>", ""))
+
+    if match(title, nameMon) or match(title, Ms) then return true end
+
+    -- respaldo: dato interno del juego (como Quantum)
+    local ok, qn = pcall(function()
+        return require(ReplicatedStorage:FindFirstChild("GuideModule")).Data.QuestData.Name
+    end)
+    if ok and qn and (match(norm(qn), nameMon) or match(norm(qn), Ms)
+        or match(title, qn)) then
+        return true
+    end
+    return false
 end
 
 local function QuantumBringEnemies(targetMob, anchorCF)
@@ -1314,7 +1339,7 @@ local function FarmCurrentQuest()
             CommF_:InvokeServer("StartQuest", NameQuest, QuestLv)
             task.wait(0.3)
             if not HasQuestActive(NameMon) then
-                SetStatus("No se pudo tomar mision: " .. tostring(NameQuest))
+                SetStatus("No detecto la mision: " .. tostring(NameQuest) .. " | titulo: " .. tostring(getgenv().LastQuestTitle))
                 return
             end
         end
