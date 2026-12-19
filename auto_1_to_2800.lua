@@ -1076,29 +1076,55 @@ local function KillTargetMob(mob, requireQuestMon)
     end
 end
 
+-- Puzle Sea 1 -> Sea 2 (misma logica que Quantum):
+-- Detective (llave) -> puerta de hielo -> Ice Admiral -> viajar
 local function HandleSea1ToSea2()
     SetStatus("Desbloqueando Sea 2 (Detective / Ice Admiral)...")
     local progress = CommF_:InvokeServer("DressrosaQuestProgress")
-    if not progress then return end
-    if not progress.UsedKey then
-        if not HasTool("Key") then
-            CommF_:InvokeServer("DressrosaQuestProgress", "Detective")
-            task.wait(0.5)
-        else
-            EquipWeapon("Key")
-            TweenTo(CFrame.new(1347.7, 37.4, -1325.1))
-            task.wait(0.5)
-        end
-    elseif not progress.KilledIceBoss then
-        local boss = Workspace.Enemies:FindFirstChild("Ice Admiral")
-        if boss then
-            KillTargetMob(boss)
-        else
-            TweenTo(CFrame.new(1347.7, 37.4, -1325.1))
-        end
-    else
+    if type(progress) == "table" and progress.KilledIceBoss then
+        SetStatus("Viajando a Sea 2...")
         CommF_:InvokeServer("TravelDressrosa")
         task.wait(3)
+        return
+    end
+
+    local iceMap = Workspace:FindFirstChild("Map") and Workspace.Map:FindFirstChild("Ice")
+    local door = iceMap and iceMap:FindFirstChild("Door")
+
+    if door and door.CanCollide then
+        -- Puerta cerrada: conseguir la llave y abrirla
+        if not HasTool("Key") then
+            SetStatus("Yendo con el Detective por la llave...")
+            if LocalPlayer:DistanceFromCharacter(Vector3.new(4852, 6, 719)) < 5 then
+                CommF_:InvokeServer("DressrosaQuestProgress", "Detective")
+                task.wait(0.5)
+            else
+                TweenTo(CFrame.new(4852, 6, 719))
+            end
+        else
+            SetStatus("Abriendo la puerta de hielo con la llave...")
+            EquipWeapon("Key")
+            if HasTool("Key") then
+                TweenTo(door.CFrame)
+            end
+        end
+    else
+        -- Puerta abierta: matar al Ice Admiral
+        local boss = nil
+        for _, mob in ipairs(Workspace.Enemies:GetChildren()) do
+            if string.find(mob.Name, "Ice Admiral", 1, true)
+               and mob:FindFirstChild("Humanoid") and mob.Humanoid.Health > 0 then
+                boss = mob
+                break
+            end
+        end
+        if boss then
+            SetStatus("Matando al Ice Admiral...")
+            KillTargetMob(boss)
+        else
+            SetStatus("Esperando al Ice Admiral...")
+            TweenTo(door and door.CFrame or CFrame.new(1347.7, 37.4, -1325.1))
+        end
     end
 end
 
