@@ -86,14 +86,21 @@ task.spawn(function()
 end)
 
 --====================================================================
--- 0.5 BARRA SUPERIOR VISUAL (COLORIDA, SIN BOTONES)
+-- 0.5 PANEL SUPERIOR EXPANDIBLE (clic para ver lo que hace y lo que va a hacer)
 --====================================================================
 local CurrentStatusText = "Iniciando automatizacion..."
 local UnlockedSoru  = false
 local UnlockedGeppo = false
 
+-- Historial de acciones (se muestra en el panel expandido)
+getgenv().StatusLog = {}
 local function SetStatus(txt)
-    CurrentStatusText = tostring(txt)
+    txt = tostring(txt)
+    CurrentStatusText = txt
+    local log = getgenv().StatusLog
+    if log[#log] and log[#log].text == txt then return end
+    table.insert(log, { time = os.date("%H:%M:%S"), text = txt })
+    if #log > 14 then table.remove(log, 1) end
 end
 
 local function HasDoubleXP()
@@ -126,19 +133,166 @@ task.spawn(function()
     local old = parentGui:FindFirstChild("Auto2800TopBar")
     if old then old:Destroy() end
 
+    local CARD_W      = 480
+    local COLLAPSED_H = 72
+    local PANEL_H     = 270
+    local expanded    = false
+
+    -- Colores del texto enriquecido
+    local C_HEAD = "rgb(90,200,255)"
+    local C_OK   = "rgb(120,255,180)"
+    local C_NOW  = "rgb(255,215,100)"
+    local C_DIM  = "rgb(150,155,175)"
+    local C_TXT  = "rgb(225,228,242)"
+
+    local function esc(s)
+        s = tostring(s)
+        s = s:gsub("&", "&amp;")
+        s = s:gsub("<", "&lt;")
+        s = s:gsub(">", "&gt;")
+        return s
+    end
+    local function col(c, s) return '<font color="' .. c .. '">' .. s .. '</font>' end
+    local function head(t) return '<font color="' .. C_HEAD .. '"><b>' .. t .. '</b></font>' end
+    local function fmt(n)
+        local s = tostring(math.floor(tonumber(n) or 0))
+        local r = s:reverse():gsub("(%d%d%d)", "%1,"):reverse()
+        r = r:gsub("^,", "")
+        return r
+    end
+    local function fmtTime(sec)
+        sec = math.max(0, math.floor(sec))
+        return string.format("%02d:%02d:%02d", math.floor(sec / 3600), math.floor(sec % 3600 / 60), sec % 60)
+    end
+    local function HasItem(name)
+        local char = LocalPlayer.Character
+        return ((char and char:FindFirstChild(name)) or LocalPlayer.Backpack:FindFirstChild(name)) and true or false
+    end
+
+    --------------------------------------------------------------
+    -- Contenido del panel expandido
+    --------------------------------------------------------------
+    local function BuildBody()
+        local data = LocalPlayer:FindFirstChild("Data")
+        if not data then return "" end
+        local lv    = data.Level.Value
+        local beli  = data.Beli.Value
+        local frags = data.Fragments.Value
+        local sea   = Third_Sea and 3 or (Second_Sea and 2 or 1)
+        local hasDragon = HasItem("Dragon Breath")
+        local char = LocalPlayer.Character
+
+        local out = {}
+        local function add(s) table.insert(out, s) end
+
+        -- AHORA
+        add(head("▶ AHORA"))
+        add(col(C_TXT, esc(CurrentStatusText)))
+        if getgenv().LastQuestTitle then
+            add(col(C_DIM, "Mision: ") .. col(C_TXT, esc(getgenv().LastQuestTitle)))
+        end
+        if Ms then
+            add(col(C_DIM, "Objetivo: ") .. col(C_TXT, esc(Ms) .. "  (" .. esc(NameQuest) .. ")"))
+        end
+        if getgenv().UpcomingQuests and getgenv().UpcomingQuests ~= "" then
+            add(col(C_DIM, "Siguientes: ") .. col(C_TXT, esc(getgenv().UpcomingQuests)))
+        end
+        add("")
+
+        -- PLAN
+        add(head("PLAN HASTA LV " .. MAX_LEVEL))
+        local steps = {
+            { "Sea 1: farmear hasta Lv 700",                                   sea > 1 or lv >= 700 },
+            { "Sea 1: Detective, llave, Ice Admiral y viajar a Sea 2",          sea > 1 },
+            { "Sea 2: farmear hasta Lv 1200",                                   sea > 2 or lv >= 1200 },
+            { "Sea 2: Flame Raid (1500 frags) y comprar Dragon Breath",         sea > 2 or hasDragon },
+            { "Sea 2: subir a Lv 1500",                                         sea > 2 or lv >= 1500 },
+            { "Sea 2: Bartilo, Trevor (fruta $1M+), Don Swan, rip_indra y Sea 3", sea > 2 },
+            { "Sea 3: farmear hasta Lv " .. MAX_LEVEL,                          lv >= MAX_LEVEL },
+        }
+        local currentMarked = false
+        for _, st in ipairs(steps) do
+            if st[2] then
+                add(col(C_OK, "✔ " .. esc(st[1])))
+            elseif not currentMarked then
+                currentMarked = true
+                add(col(C_NOW, "▶ " .. esc(st[1])))
+            else
+                add(col(C_DIM, "○ " .. esc(st[1])))
+            end
+        end
+        add("")
+
+        -- FRUTAS
+        add(head("🍎 FRUTAS"))
+        local last = getgenv().LastFruitRollTime or 0
+        local wait = getgenv().FruitRollWait or 7200
+        add(col(C_DIM, "Ultimo roll: ") .. col(C_TXT, last > 0 and os.date("%Y-%m-%d %H:%M:%S", last) or "ninguno"))
+        if lv < 50 then
+            add(col(C_DIM, "Proximo roll: ") .. col(C_TXT, "requiere Lv 50"))
+        else
+            local remaining = wait - (os.time() - last)
+            if remaining > 0 then
+                add(col(C_DIM, "Proximo roll: ") .. col(C_TXT, os.date("%H:%M:%S", last + wait) .. "  (en " .. fmtTime(remaining) .. ")"))
+            else
+                add(col(C_DIM, "Proximo roll: ") .. col(C_OK, "listo, se hace en cuanto haya dinero"))
+            end
+        end
+        add(col(C_DIM, "Estado roll: ") .. col(C_TXT, esc(getgenv().LastFruitRoll or "-")))
+        add(col(C_DIM, "Ultimo guardado: ") .. col(C_TXT, esc(getgenv().LastStore or "-")))
+        if getgenv().LastFruitPick then
+            add(col(C_DIM, "Ultima recogida: ") .. col(C_TXT, esc(getgenv().LastFruitPick)))
+        end
+        add(col(C_DIM, "Registro: ") .. col(C_TXT, esc(getgenv().FruitLogFile or "-")))
+        add("")
+
+        -- PERSONAJE
+        add(head("PERSONAJE"))
+        add(col(C_DIM, "Dinero: ") .. col(C_TXT, "$" .. fmt(beli) .. "   ") .. col(C_DIM, "Fragmentos: ") .. col(C_TXT, fmt(frags)))
+        local buso  = char and char:HasTag("Buso")
+        local soru  = UnlockedSoru or (char and char:HasTag("Soru"))
+        local geppo = UnlockedGeppo or (char and char:HasTag("Geppo"))
+        local function mark(ok, label, price)
+            return col(ok and C_OK or C_DIM, (ok and "✔ " or "○ ") .. label .. (ok and "" or (" (" .. price .. ")")))
+        end
+        add(mark(buso, "Buso", "$25k") .. "   " .. mark(soru, "Soru", "$100k") .. "   " .. mark(geppo, "Geppo", "$10k"))
+        add(col(lv >= 300 and beli >= 750000 and C_OK or C_DIM, "Observation: Lv 300 + $750,000 (se compra solo)"))
+        add(col(C_DIM, "2x EXP: ") .. col(HasDoubleXP() and C_OK or C_TXT, HasDoubleXP() and "activo" or "inactivo"))
+        add(col(C_DIM, "Stats: ") .. col(C_TXT, "2 Melee : 1 Defense"))
+        add("")
+
+        -- HISTORIAL
+        add(head("HISTORIAL"))
+        local log = getgenv().StatusLog or {}
+        if #log == 0 then
+            add(col(C_DIM, "(vacio)"))
+        else
+            for i = #log, math.max(1, #log - 9), -1 do
+                add(col(C_DIM, log[i].time .. "  ") .. col(C_TXT, esc(log[i].text)))
+            end
+        end
+
+        return table.concat(out, "\n")
+    end
+
+    --------------------------------------------------------------
+    -- Construccion de la interfaz
+    --------------------------------------------------------------
     local sg = Instance.new("ScreenGui")
     sg.Name = "Auto2800TopBar"
     sg.ResetOnSpawn = false
     sg.IgnoreGuiInset = true
+    sg.DisplayOrder = 100
     sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
     sg.Parent = parentGui
 
     local card = Instance.new("Frame")
-    card.Size = UDim2.new(0, 480, 0, 72)
-    card.Position = UDim2.new(0.5, -240, 0, 12)
+    card.Size = UDim2.new(0, CARD_W, 0, COLLAPSED_H)
+    card.Position = UDim2.new(0.5, -CARD_W / 2, 0, 12)
     card.BackgroundColor3 = Color3.fromRGB(16, 18, 28)
-    card.BackgroundTransparency = 0.12
+    card.BackgroundTransparency = 0.08
     card.BorderSizePixel = 0
+    card.ClipsDescendants = true
     card.Parent = sg
 
     local corner = Instance.new("UICorner")
@@ -158,28 +312,30 @@ task.spawn(function()
     })
     strokeGrad.Parent = stroke
 
-    local titleLabel = Instance.new("TextLabel")
-    titleLabel.Size = UDim2.new(1, -24, 0, 20)
-    titleLabel.Position = UDim2.new(0, 12, 0, 6)
-    titleLabel.BackgroundTransparency = 1
-    titleLabel.Font = Enum.Font.GothamBold
-    titleLabel.TextSize = 13
-    titleLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
-    titleLabel.TextXAlignment = Enum.TextXAlignment.Left
-    titleLabel.Text = "SEA 1  •  Lv. 1 / 2800 (0.0%)"
-    titleLabel.Parent = card
+    local function newLabel(size, pos, font, textSize, color, align, text)
+        local l = Instance.new("TextLabel")
+        l.Size = size
+        l.Position = pos
+        l.BackgroundTransparency = 1
+        l.Font = font
+        l.TextSize = textSize
+        l.TextColor3 = color
+        l.TextXAlignment = align
+        l.TextTruncate = Enum.TextTruncate.AtEnd
+        l.Text = text
+        l.Parent = card
+        return l
+    end
 
-    local metaLabel = Instance.new("TextLabel")
-    metaLabel.Size = UDim2.new(1, -24, 0, 20)
-    metaLabel.Position = UDim2.new(0, 12, 0, 6)
-    metaLabel.BackgroundTransparency = 1
-    metaLabel.Font = Enum.Font.GothamSemibold
-    metaLabel.TextSize = 12
-    metaLabel.TextColor3 = Color3.fromRGB(170, 235, 255)
-    metaLabel.TextXAlignment = Enum.TextXAlignment.Right
-    metaLabel.Text = "$0 | 0 Frags"
-    metaLabel.Parent = card
+    -- Fila 1: titulo (izq), dinero (der), flecha
+    local titleLabel = newLabel(UDim2.new(1, -222, 0, 20), UDim2.new(0, 12, 0, 6), Enum.Font.GothamBold, 13,
+        Color3.fromRGB(255, 255, 255), Enum.TextXAlignment.Left, "SEA 1  •  Lv. 1 / " .. MAX_LEVEL .. " (0.0%)")
+    local metaLabel = newLabel(UDim2.new(0, 184, 0, 20), UDim2.new(1, -210, 0, 6), Enum.Font.GothamSemibold, 12,
+        Color3.fromRGB(170, 235, 255), Enum.TextXAlignment.Right, "$0  |  0 Frags")
+    local arrowLabel = newLabel(UDim2.new(0, 18, 0, 20), UDim2.new(1, -26, 0, 6), Enum.Font.GothamBold, 12,
+        Color3.fromRGB(255, 255, 255), Enum.TextXAlignment.Center, "▼")
 
+    -- Fila 2: barra de progreso
     local barBg = Instance.new("Frame")
     barBg.Size = UDim2.new(1, -24, 0, 14)
     barBg.Position = UDim2.new(0, 12, 0, 29)
@@ -212,28 +368,59 @@ task.spawn(function()
     })
     fillGrad.Parent = barFill
 
-    local statusLabel = Instance.new("TextLabel")
-    statusLabel.Size = UDim2.new(1, -24, 0, 18)
-    statusLabel.Position = UDim2.new(0, 12, 0, 48)
-    statusLabel.BackgroundTransparency = 1
-    statusLabel.Font = Enum.Font.Gotham
-    statusLabel.TextSize = 12
-    statusLabel.TextColor3 = Color3.fromRGB(220, 225, 240)
-    statusLabel.TextXAlignment = Enum.TextXAlignment.Left
-    statusLabel.TextTruncate = Enum.TextTruncate.AtEnd
-    statusLabel.Text = CurrentStatusText
-    statusLabel.Parent = card
+    -- Fila 3: estado actual (izq) y habilidades activas (der)
+    local statusLabel = newLabel(UDim2.new(1, -140, 0, 18), UDim2.new(0, 12, 0, 48), Enum.Font.Gotham, 12,
+        Color3.fromRGB(220, 225, 240), Enum.TextXAlignment.Left, CurrentStatusText)
+    local badgesLabel = newLabel(UDim2.new(0, 120, 0, 18), UDim2.new(1, -132, 0, 48), Enum.Font.GothamBold, 11,
+        Color3.fromRGB(255, 215, 100), Enum.TextXAlignment.Right, "")
 
-    local badgesLabel = Instance.new("TextLabel")
-    badgesLabel.Size = UDim2.new(1, -24, 0, 18)
-    badgesLabel.Position = UDim2.new(0, 12, 0, 48)
-    badgesLabel.BackgroundTransparency = 1
-    badgesLabel.Font = Enum.Font.GothamBold
-    badgesLabel.TextSize = 11
-    badgesLabel.TextColor3 = Color3.fromRGB(255, 215, 100)
-    badgesLabel.TextXAlignment = Enum.TextXAlignment.Right
-    badgesLabel.Text = ""
-    badgesLabel.Parent = card
+    -- Panel expandido (lista con scroll)
+    local scroll = Instance.new("ScrollingFrame")
+    scroll.Position = UDim2.new(0, 12, 0, COLLAPSED_H + 8)
+    scroll.Size = UDim2.new(1, -24, 0, PANEL_H - 16)
+    scroll.BackgroundTransparency = 1
+    scroll.BorderSizePixel = 0
+    scroll.ScrollBarThickness = 4
+    scroll.ScrollBarImageColor3 = Color3.fromRGB(90, 200, 255)
+    scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+    scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    scroll.ScrollingDirection = Enum.ScrollingDirection.Y
+    scroll.Parent = card
+
+    local bodyLabel = Instance.new("TextLabel")
+    bodyLabel.Size = UDim2.new(1, -10, 0, 0)
+    bodyLabel.AutomaticSize = Enum.AutomaticSize.Y
+    bodyLabel.BackgroundTransparency = 1
+    bodyLabel.Font = Enum.Font.Gotham
+    bodyLabel.TextSize = 12
+    bodyLabel.LineHeight = 1.15
+    bodyLabel.RichText = true
+    bodyLabel.TextWrapped = true
+    bodyLabel.TextXAlignment = Enum.TextXAlignment.Left
+    bodyLabel.TextYAlignment = Enum.TextYAlignment.Top
+    bodyLabel.TextColor3 = Color3.fromRGB(225, 228, 242)
+    bodyLabel.Text = ""
+    bodyLabel.Parent = scroll
+
+    -- Boton transparente sobre la cabecera: clic para expandir / contraer
+    local headerBtn = Instance.new("TextButton")
+    headerBtn.Size = UDim2.new(1, 0, 0, COLLAPSED_H)
+    headerBtn.BackgroundTransparency = 1
+    headerBtn.Text = ""
+    headerBtn.AutoButtonColor = false
+    headerBtn.ZIndex = 5
+    headerBtn.Parent = card
+
+    headerBtn.Activated:Connect(function()
+        expanded = not expanded
+        arrowLabel.Text = expanded and "▲" or "▼"
+        if expanded then
+            pcall(function() bodyLabel.Text = BuildBody() end)
+        end
+        TweenService:Create(card, TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+            Size = UDim2.new(0, CARD_W, 0, expanded and (COLLAPSED_H + PANEL_H) or COLLAPSED_H)
+        }):Play()
+    end)
 
     -- Animacion de colorines del borde y barra
     task.spawn(function()
@@ -247,7 +434,9 @@ task.spawn(function()
     end)
 
     -- Actualizacion de nivel, dinero, fragmentos y estado
+    local n = 0
     while sg.Parent do
+        n += 1
         pcall(function()
             local data = LocalPlayer:FindFirstChild("Data")
             local char = LocalPlayer.Character
@@ -258,10 +447,8 @@ task.spawn(function()
                 local pct = math.clamp(lv / MAX_LEVEL, 0.01, 1)
                 local seaName = Third_Sea and "SEA 3" or (Second_Sea and "SEA 2" or "SEA 1")
 
-                titleLabel.Text = string.format("%s  •  Lv. %d / %d (%.1f%%)", seaName, lv, MAX_LEVEL, pct * 100)
-                metaLabel.Text = string.format("$%d  |  %d Frags", beli, frags)
-                    .. "  |  Fruta: " .. tostring(getgenv().LastFruitRoll or "-")
-                    .. "  |  Guardar: " .. tostring(getgenv().LastStore or "-")
+                titleLabel.Text = string.format("%s  •  Lv. %d / %d (%.1f%%)", seaName, lv, MAX_LEVEL, lv / MAX_LEVEL * 100)
+                metaLabel.Text = string.format("$%s  |  %s Frags", fmt(beli), fmt(frags))
                 TweenService:Create(barFill, TweenInfo.new(0.35, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
                     Size = UDim2.new(pct, 0, 1, 0)
                 }):Play()
@@ -276,6 +463,9 @@ task.spawn(function()
                 badgesLabel.Text = table.concat(tags, " • ")
             end
             statusLabel.Text = "⚡ " .. CurrentStatusText
+            if expanded and n % 2 == 0 then
+                bodyLabel.Text = BuildBody()
+            end
         end)
         task.wait(0.25)
     end
@@ -564,7 +754,11 @@ local function QuantumBringEnemies(targetMob, anchorCF)
 end
 
 -- Quantum FastAttack (RE/RegisterAttack + RE/RegisterHit multi-target)
+local ATTACK_INTERVAL = 0.3   -- segundos entre golpes (antes: uno por frame)
+local LastAttackTick = 0
 local function QuantumFastAttack(primaryMob)
+    if tick() - LastAttackTick < ATTACK_INTERVAL then return end
+    LastAttackTick = tick()
     pcall(function()
         local char = LocalPlayer.Character
         local hrp = char and char:FindFirstChild("HumanoidRootPart")
@@ -682,6 +876,43 @@ task.spawn(function()
     end
 end)
 
+-- Registro de rolls de fruta en archivo + espera de 2 horas entre rolls.
+-- El archivo guarda "fecha hora | epoch | resultado"; al reiniciar el script se lee el
+-- ultimo epoch, asi la espera de 2h sigue contando aunque salgas y vuelvas a entrar.
+-- Un archivo por cuenta: asi cada cuenta lleva su propia espera de 2h
+local FRUIT_LOG_FILE  = "FruitRollLog_" .. string.gsub(LocalPlayer.Name, "[^%w_%-]", "_") .. ".txt"
+local FRUIT_ROLL_WAIT = 2 * 60 * 60  -- 2 horas en segundos
+
+local function LoadLastFruitRoll()
+    local last = 0
+    pcall(function()
+        if isfile and readfile and isfile(FRUIT_LOG_FILE) then
+            for line in string.gmatch(readfile(FRUIT_LOG_FILE), "[^\r\n]+") do
+                local epoch = tonumber(string.match(line, "|%s*(%d+)%s*|"))
+                if epoch and epoch > last then last = epoch end
+            end
+        end
+    end)
+    return last
+end
+
+local function LogFruitRoll(result)
+    local now = os.time()
+    local line = string.format("%s | %d | %s\n", os.date("%Y-%m-%d %H:%M:%S", now), now, tostring(result))
+    pcall(function()
+        if not writefile then return end
+        if appendfile and isfile and isfile(FRUIT_LOG_FILE) then
+            appendfile(FRUIT_LOG_FILE, line)
+        else
+            writefile(FRUIT_LOG_FILE, line)
+        end
+    end)
+end
+
+getgenv().LastFruitRollTime = LoadLastFruitRoll()
+getgenv().FruitRollWait = FRUIT_ROLL_WAIT
+getgenv().FruitLogFile = FRUIT_LOG_FILE
+
 -- Fruta aleatoria (Cousin/DLCBoxData, igual que Quantum). El servidor responde:
 -- 1 = comprada, 2 = falta dinero, 3 = requiere Lv 50.
 task.spawn(function()
@@ -694,7 +925,13 @@ task.spawn(function()
             local beli = data.Beli.Value
             if lv < 50 then return end
             -- El juego ahora usa RF/GachaNetworkRF (caja "ZiolesGacha"), ya no Cousin/DLCBoxData.
-            if tick() - (getgenv().LastGachaTry or 0) < 3 then return end
+            -- Espera de 2h desde el ultimo roll registrado (persistente via archivo)
+            local remaining = FRUIT_ROLL_WAIT - (os.time() - (getgenv().LastFruitRollTime or 0))
+            if remaining > 0 then
+                getgenv().LastFruitRoll = string.format("proximo roll en %dm", math.ceil(remaining / 60))
+                return
+            end
+            if tick() - (getgenv().LastGachaTry or 0) < 30 then return end
             getgenv().LastGachaTry = tick()
             local net = ReplicatedStorage:WaitForChild("Modules"):WaitForChild("Net")
             local rf = net:FindFirstChild("RF/GachaNetworkRF")
@@ -714,6 +951,9 @@ task.spawn(function()
                 .. " $=" .. tostring(chk.Price and chk.Price.Value)
             if chk.RequirementsMet == true and cdOk then
                 local r1, r2 = rf:InvokeServer({ Context = "Purchase", BoxName = "ZiolesGacha" })
+                -- Guardar hora del roll en el archivo e iniciar la espera de 2h
+                getgenv().LastFruitRollTime = os.time()
+                LogFruitRoll("Compra=" .. tostring(r1))
                 getgenv().LastFruitRoll = "Compra=" .. tostring(r1)
                     .. " ok=" .. tostring(type(r2) == "table" and r2.RequirementsMet)
                 SetStatus("Fruta: compra enviada")
@@ -1066,6 +1306,20 @@ function CheckLevel()
     -- Titulo de la mision tal como lo muestra el juego (ej. "Bandits", "Mil. Soldier")
     local info = GetQuestInfo(e.quest, e.qlv)
     Ms, NameQuest, QuestLv = e.mon, e.quest, e.qlv
+    -- Proximas misiones (para el panel expandido)
+    do
+        local list = First_Sea and QUEST_DATA.Sea1 or (Second_Sea and QUEST_DATA.Sea2 or QUEST_DATA.Sea3)
+        local nxt = {}
+        for i, q in ipairs(list) do
+            if q.mon == e.mon and q.qlv == e.qlv then
+                for j = i + 1, math.min(i + 2, #list) do
+                    table.insert(nxt, list[j].mon .. " (Lv " .. tostring(list[j - 1].upper + 1) .. ")")
+                end
+                break
+            end
+        end
+        getgenv().UpcomingQuests = table.concat(nxt, " > ")
+    end
     NameMon = (info and info.Name) or e.mon
     CFrameQ, CFrameMon = cq, cm
     EnsureIsland({ mon = e.mon, cq = cq })
