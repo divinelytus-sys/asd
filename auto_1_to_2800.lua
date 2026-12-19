@@ -49,7 +49,7 @@ local CommF_ = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("CommF_")
 local CommE_ = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("CommE")
 
 -- Configuracion interna automatica
-local TweenSpeed      = 280
+local TweenSpeed      = 180
 local PosY            = 16
 local BringRadius     = 150
 local FastAttackDelay = 0.25
@@ -922,46 +922,13 @@ local function FindMobCFrame(mon, nearCF)
     return nil
 end
 
+-- Sin tp entre islas: todo se recorre volando (TweenSpeed = 180 studs/s).
+-- Unica excepcion: Submerged Island, que no tiene ruta volando (solo por el submarino).
 local function EnsureIsland(e)
     local char = LocalPlayer.Character
     local hrp = char and char:FindFirstChild("HumanoidRootPart")
     if not hrp or not e then return end
-    local dist = (e.cq.Position - hrp.Position).Magnitude
-    if First_Sea then
-        if (e.mon == "Fishman Warrior" or e.mon == "Fishman Commando") then
-            if dist > 50000 then
-                StopTween()
-                CommF_:InvokeServer("requestEntrance", Vector3.new(61163.85, 11.68, 1819.78))
-                task.wait(1)
-            end
-        elseif e.mon == "God's Guard" then
-            if dist > 2500 then
-                StopTween()
-                CommF_:InvokeServer("requestEntrance", Vector3.new(-4607.82, 872.54, -1667.56))
-                task.wait(1)
-            end
-        elseif e.mon == "Shanda" or e.mon == "Royal Squad" or e.mon == "Royal Soldier" then
-            if dist > 2500 then
-                StopTween()
-                CommF_:InvokeServer("requestEntrance", Vector3.new(-7894.62, 5547.14, -380.29))
-                task.wait(1)
-            end
-        elseif dist > 50000 then
-            StopTween()
-            CommF_:InvokeServer("requestEntrance", Vector3.new(3864.85, 6.68, -1926.78))
-            task.wait(1)
-        end
-    elseif Second_Sea then
-        if dist > 30000 then
-            StopTween()
-            if string.find(e.mon, "Ship", 1, true) then
-                CommF_:InvokeServer("requestEntrance", Vector3.new(923.21, 126.98, 32852.83))
-            else
-                CommF_:InvokeServer("requestEntrance", Vector3.new(-6508.56, 89.03, -132.84))
-            end
-            task.wait(1)
-        end
-    elseif Third_Sea and SUBMERGED_MOBS[e.mon] then
+    if Third_Sea and SUBMERGED_MOBS[e.mon] then
         if hrp.Position.Y > -500 then
             TweenTo(CFrame.new(-16269.1016, 29.5177539, 1372.3204))
             task.wait(0.5)
