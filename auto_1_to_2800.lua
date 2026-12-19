@@ -20,18 +20,24 @@ local TweenService      = game:GetService("TweenService")
 local VirtualUser       = game:GetService("VirtualUser")
 local CollectionService = game:GetService("CollectionService")
 
--- Auto-seleccion de equipo (Quantum logic: Pirates por defecto)
+-- Auto-seleccion de equipo (siempre Marines, con fallback SetTeam si no existe firesignal)
+getgenv().Team = "Marines"
 if LocalPlayer.PlayerGui:FindFirstChild("Main (minimal)") then
-    if not getgenv().Team or getgenv().Team == "" then
-        getgenv().Team = "Pirates"
-    end
-    local container = LocalPlayer.PlayerGui["Main (minimal)"]:WaitForChild("ChooseTeam"):WaitForChild("Container")
-    local teamBtn = container:WaitForChild(getgenv().Team):WaitForChild("Frame"):WaitForChild("TextButton")
-    if teamBtn then
-        repeat
-            task.wait()
-            pcall(function() firesignal(teamBtn.Activated) end)
-        until not LocalPlayer.PlayerGui:FindFirstChild("Main (minimal)")
+    local started = tick()
+    pcall(function()
+        ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("CommF_"):InvokeServer("SetTeam", "Marines")
+    end)
+    local minGui = LocalPlayer.PlayerGui:FindFirstChild("Main (minimal)")
+    if minGui then
+        local container = minGui:FindFirstChild("ChooseTeam") and minGui.ChooseTeam:FindFirstChild("Container")
+        local teamFrame = container and container:FindFirstChild("Marines")
+        local teamBtn = teamFrame and teamFrame:FindFirstChild("Frame") and teamFrame.Frame:FindFirstChild("TextButton")
+        if teamBtn and firesignal then
+            repeat
+                task.wait(0.2)
+                pcall(function() firesignal(teamBtn.Activated) end)
+            until not LocalPlayer.PlayerGui:FindFirstChild("Main (minimal)") or (tick() - started > 6)
+        end
     end
 end
 
@@ -493,7 +499,9 @@ end
 local function TweenTo(targetCFrame)
     local char = LocalPlayer.Character
     local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
     if not hrp then return end
+    if hum and hum.Sit then hum.Sit = false end
     if ActiveTween then
         pcall(function() ActiveTween:Cancel() end)
         ActiveTween = nil
@@ -619,6 +627,7 @@ local function QuantumFastAttack(primaryMob)
             regAttack:FireServer(FastAttackDelay)
             local token = tostring(LocalPlayer.UserId):sub(2, 4) .. tostring(coroutine.running()):sub(11, 15)
             regHit:FireServer(mainPart, hitTargets, nil, nil, token)
+            pcall(function() tool:Activate() end)
         end
     end)
 end
@@ -627,28 +636,29 @@ end
 -- 4. STATS, HAKI, MOVILIDAD Y AUTO GIRAR / ALMACENAR FRUTAS (QUANTUM)
 --====================================================================
 task.spawn(function()
-    while task.wait(0.25) do
+    while task.wait(0.12) do
         pcall(function()
             local data = LocalPlayer:FindFirstChild("Data")
             if not data then return end
             local pts = data.StatPoint.Value
             if pts <= 0 then return end
 
+            -- Proporcion 2:1 -> 2 puntos a Melee (Ataque) por cada 1 punto a Defense (hasta max)
             local meleeLv = data.Stats.Melee.Level.Value
             local defLv   = data.Stats.Defense.Level.Value
             local targetStat = "Melee"
-            if meleeLv < MAX_LEVEL or defLv < MAX_LEVEL then
-                if defLv < math.floor(meleeLv * 0.7) and defLv < MAX_LEVEL then
+            if meleeLv < MAX_LEVEL then
+                if defLv < math.floor(meleeLv / 2) and defLv < MAX_LEVEL then
                     targetStat = "Defense"
-                elseif meleeLv < MAX_LEVEL then
-                    targetStat = "Melee"
                 else
-                    targetStat = "Defense"
+                    targetStat = "Melee"
                 end
+            elseif defLv < MAX_LEVEL then
+                targetStat = "Defense"
             else
                 targetStat = "Demon Fruit"
             end
-            CommF_:InvokeServer("AddPoint", targetStat, math.min(pts, 10))
+            CommF_:InvokeServer("AddPoint", targetStat, 1)
         end)
     end
 end)
@@ -771,7 +781,14 @@ end)
 function CheckLevel()
     local Lv = game.Players.LocalPlayer.Data.Level.Value
     if First_Sea then
-        if Lv <= 9 or _G.SelectMonster == "Bandit [Lv. 5]" then
+        if Lv <= 9 and tostring(LocalPlayer.Team) == "Marines" then
+            Ms="Trainee" NameQuest="MarineQuest" QuestLv=1 NameMon="Trainee"
+            local npc = (Workspace:FindFirstChild("NPCs") and Workspace.NPCs:FindFirstChild("Marine Leader"))
+                or (ReplicatedStorage:FindFirstChild("NPCs") and ReplicatedStorage.NPCs:FindFirstChild("Marine Leader"))
+            CFrameQ = (npc and npc:FindFirstChild("HumanoidRootPart") and npc.HumanoidRootPart.CFrame)
+                or CFrame.new(-2710.1, 24.5, 2104.2)
+            CFrameMon = CFrameQ * CFrame.new(0, 0, -60)
+        elseif Lv <= 9 or _G.SelectMonster == "Bandit [Lv. 5]" then
             Ms="Bandit" NameQuest="BanditQuest1" QuestLv=1 NameMon="Bandit"
             CFrameQ=CFrame.new(1060.9,16.5,1547.8) CFrameMon=CFrame.new(1038.6,41.3,1576.5)
         elseif Lv <= 14 or _G.SelectMonster == "Monkey [Lv. 14]" then
@@ -1315,7 +1332,8 @@ local function FarmCurrentQuest()
     SetStatus("Farmeando " .. tostring(Ms) .. " (" .. tostring(NameQuest) .. ")")
 
     local qGui = LocalPlayer.PlayerGui.Main.Quest
-    if not qGui.Visible or not string.find(qGui.Container.QuestTitle.Title.Text, NameMon) then
+    local qTitle = qGui.Container.QuestTitle.Title.Text or ""
+    if not qGui.Visible or not string.find(qTitle, NameMon, 1, true) then
         TweenTo(CFrameQ)
         CommF_:InvokeServer("StartQuest", NameQuest, QuestLv)
         task.wait(0.2)
