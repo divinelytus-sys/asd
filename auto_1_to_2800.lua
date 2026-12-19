@@ -1065,6 +1065,34 @@ end
 --             -> Subir a Lv 1500 -> Bartilo + Trevor + Don Swan + rip_indra -> Sea 3
 --    - Sea 3: Subir hasta Lv 2800
 --====================================================================
+local FruitTries = setmetatable({}, { __mode = "k" })
+local MAX_FRUIT_DIST = 12000  -- ~66 s de vuelo; mas lejos se ignora
+
+local function FindWorldFruit(hrp)
+    local best, bestHandle, bestDist = nil, nil, math.huge
+    for _, child in ipairs(Workspace:GetChildren()) do
+        if child:IsA("Tool") and (child.ToolTip == "Blox Fruit" or string.find(child.Name, "Fruit")) then
+            local handle = child:FindFirstChild("Handle") or child:FindFirstChildWhichIsA("BasePart")
+            if handle and (FruitTries[child] or 0) < 4 then
+                local d = (handle.Position - hrp.Position).Magnitude
+                if d < bestDist and d <= MAX_FRUIT_DIST then
+                    best, bestHandle, bestDist = child, handle, d
+                end
+            end
+        end
+    end
+    return best, bestHandle
+end
+
+-- Hay una fruta suelta esperando? (para interrumpir el farm)
+local function FruitAvailable()
+    if tick() < (getgenv().HoldFruitUntil or 0) then return false end
+    local char = LocalPlayer.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    if not hrp then return false end
+    return FindWorldFruit(hrp) ~= nil
+end
+
 local function KillTargetMob(mob, requireQuestMon)
     if not mob or not mob:FindFirstChild("Humanoid") or not mob:FindFirstChild("HumanoidRootPart") then return end
     local anchorCF = mob.HumanoidRootPart.CFrame
@@ -1082,11 +1110,17 @@ local function KillTargetMob(mob, requireQuestMon)
         bv.Parent = hrp
     end
 
+    local nextFruitCheck = 0
     while IsActive() and mob.Parent and mob.Humanoid.Health > 0
           and (not requireQuestMon or HasQuestActive(requireQuestMon))
           and LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("Humanoid")
           and LocalPlayer.Character.Humanoid.Health > 0 do
         task.wait()
+        -- Prioridad: fruta suelta. Se sale del ataque; el bucle principal va por ella y luego vuelve al farm
+        if tick() >= nextFruitCheck then
+            nextFruitCheck = tick() + 0.5
+            if FruitAvailable() then break end
+        end
         local desiredStyle = (Second_Sea and HasTool("Dragon Breath")) and "Dragon Breath" or "Combat"
         EquipWeapon(desiredStyle)
         local curHrp = LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
@@ -1457,25 +1491,6 @@ end
 -- Recoger frutas que aparecen en el mapa (como AutoAfkJoinFruit de Quantum).
 -- Las frutas sueltas son Tools directamente en Workspace. Se vuela hasta ellas,
 -- se toca el Handle y el bloque "Auto guardar frutas" las guarda despues.
-local FruitTries = setmetatable({}, { __mode = "k" })
-local MAX_FRUIT_DIST = 6000   -- ~33 s de vuelo; mas lejos se ignora
-
-local function FindWorldFruit(hrp)
-    local best, bestHandle, bestDist = nil, nil, math.huge
-    for _, child in ipairs(Workspace:GetChildren()) do
-        if child:IsA("Tool") and (child.ToolTip == "Blox Fruit" or string.find(child.Name, "Fruit")) then
-            local handle = child:FindFirstChild("Handle") or child:FindFirstChildWhichIsA("BasePart")
-            if handle and (FruitTries[child] or 0) < 4 then
-                local d = (handle.Position - hrp.Position).Magnitude
-                if d < bestDist and d <= MAX_FRUIT_DIST then
-                    best, bestHandle, bestDist = child, handle, d
-                end
-            end
-        end
-    end
-    return best, bestHandle
-end
-
 local function CollectSpawnedFruit()
     if tick() < (getgenv().HoldFruitUntil or 0) then return false end
     local char = LocalPlayer.Character
