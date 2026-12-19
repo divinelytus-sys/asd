@@ -343,6 +343,7 @@ task.spawn(function()
         if getgenv().LastMeleeBuy then
             add(col(C_DIM, "Ultimo intento: ") .. col(C_TXT, esc(getgenv().LastMeleeBuy)))
         end
+        add(col(C_DIM, "Observation V2: ") .. col(C_TXT, esc(getgenv().Obs2Info or "-")))
         add("")
 
         -- PERSONAJE
@@ -1901,7 +1902,9 @@ local function GoBuyMelee(m)
         for _, folder in ipairs({ Workspace:FindFirstChild("NPCs"), ReplicatedStorage:FindFirstChild("NPCs") }) do
             if folder then
                 for _, n in ipairs(folder:GetChildren()) do
-                    if n.Name == npcName then
+                    local loaded = n:GetAttribute("NPCLoaded")
+                    local ready = (loaded == nil) or (loaded and n:GetAttribute("NPCReady"))
+                    if n.Name == npcName and ready then
                         local part = n:FindFirstChild("HumanoidRootPart") or n.PrimaryPart or n:FindFirstChildWhichIsA("BasePart")
                         if part then
                             local d = myHrp and (part.Position - myHrp.Position).Magnitude or 0
@@ -1910,6 +1913,17 @@ local function GoBuyMelee(m)
                     end
                 end
             end
+        end
+        if not best then
+            -- Plan B (igual que Banana): pedirle el NPC al NPCManager del juego
+            pcall(function()
+                local mgr = require(ReplicatedStorage:WaitForChild("NPCManager", 2))
+                local list = mgr.getNPCsByName(npcName)
+                local inst = list and list[1] and list[1]._modelState and list[1]._modelState._instance
+                if inst then
+                    best = inst:FindFirstChild("HumanoidRootPart") or inst.PrimaryPart or inst:FindFirstChildWhichIsA("BasePart")
+                end
+            end)
         end
         return best
     end
@@ -1921,6 +1935,7 @@ local function GoBuyMelee(m)
         if not IsActive() then return end
         local part = FindNpcPart()
         local h = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+        TPLog("MELEE | " .. m.name .. " | NPC " .. tostring(npcName) .. (part and (" a " .. string.format("%.0f", h and (h.Position - part.Position).Magnitude or -1) .. " studs") or " no encontrado"))
         if part and h then
             if (h.Position - part.Position).Magnitude > 8 then
                 TweenTo(part.CFrame * CFrame.new(0, 4, 4))
@@ -2476,6 +2491,179 @@ local function CollectSpawnedFruit()
     return true
 end
 
+--====================================================================
+-- OBSERVATION V2 (Sea 3, Floating Turtle) - puzzle del Citizen (como Banana/Quantum)
+--   0: 50 Forest Pirates | 1: boss Captain Elephant | 2: ir al punto del Ken
+--   3: Observation con 5000 de exp (entrenar con Marine Commodore) + Fruit Bowl
+-- Todo volando con tween (sin tp). Si algo falla 3 veces se pausa 15 min.
+--====================================================================
+local Lighting = game:GetService("Lighting")
+local OBS2_NPC       = Vector3.new(-12441.5908, 331.4884, -7676.1970)
+local OBS2_STEP2     = Vector3.new(-12513.80, 336.167, -9872.91)
+local OBS2_PIRATES   = Vector3.new(-13225.81, 428.19, -7753.12)
+local OBS2_ELEPHANT  = Vector3.new(-13233, 332, -7626)
+local OBS2_COMMODORE = Vector3.new(2490.08, 190.42, -7160.05)
+local OBS2_MIN_LEVEL = 1800
+local Obs2Fails, Obs2PausedUntil = 0, 0
+
+local function Obs2Info(txt) getgenv().Obs2Info = txt end
+
+local function Obs2FindEnemy(name)
+    for _, mob in ipairs(Workspace.Enemies:GetChildren()) do
+        if string.find(mob.Name, name, 1, true) and mob:FindFirstChild("Humanoid")
+           and mob.Humanoid.Health > 0 and mob:FindFirstChild("HumanoidRootPart") then
+            return mob
+        end
+    end
+    return nil
+end
+
+local function Obs2Fly(pos, tol)
+    local h = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+    if h and (h.Position - pos).Magnitude > (tol or 12) then
+        TweenTo(CFrame.new(pos))
+    end
+end
+
+-- Toma la mision del Citizen (si hay otra mision puesta, la abandona primero)
+local function Obs2TakeQuest()
+    local title = QuestWindowTitle()
+    if title then
+        pcall(function() CommF_:InvokeServer("AbandonQuest") end)
+        task.wait(0.4)
+    end
+    Obs2Fly(OBS2_NPC, 8)
+    pcall(function() CommF_:InvokeServer("StartQuest", "CitizenQuest", 1) end)
+    task.wait(0.6)
+    if not QuestWindowTitle() then
+        Obs2Fails += 1
+        if Obs2Fails >= 3 then
+            Obs2PausedUntil = tick() + 900
+            Obs2Fails = 0
+            Obs2Info("no pude tomar la mision del Citizen; pausa 15 min")
+        end
+    else
+        Obs2Fails = 0
+    end
+end
+
+-- Devuelve true si tomo el control este ciclo (el bucle principal no farmea normal)
+local function Obs2Step()
+    if tick() < Obs2PausedUntil then return false end
+    local okP, prog = pcall(function() return CommF_:InvokeServer("CitizenQuestProgress", "Citizen") end)
+    if not okP or type(prog) ~= "number" or prog < 0 or prog > 3 then
+        Obs2Info("sin puzzle activo o ya completado (" .. tostring(prog) .. ")")
+        return false
+    end
+    local char = LocalPlayer.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    if not hrp then return false end
+    StopTween()
+
+    if prog == 0 then
+        local title = QuestWindowTitle()
+        if not (title and string.find(title, "/50%)")) then
+            Obs2Info("Paso 1/4: tomando mision (50 Forest Pirates)")
+            Obs2TakeQuest()
+            return true
+        end
+        Obs2Info("Paso 1/4: matando Forest Pirates | " .. tostring(title))
+        local mob = Obs2FindEnemy("Forest Pirate")
+        if mob then
+            KillTargetMob(mob, nil)
+        else
+            Obs2Fly(OBS2_PIRATES + Vector3.new(0, 60, 0), 15)
+            task.wait(1)
+        end
+        return true
+
+    elseif prog == 1 then
+        local title = QuestWindowTitle()
+        if not (title and string.find(title, "/1%)")) then
+            Obs2Info("Paso 2/4: tomando mision (Captain Elephant)")
+            Obs2TakeQuest()
+            return true
+        end
+        Obs2Info("Paso 2/4: Captain Elephant | " .. tostring(title))
+        local boss = Obs2FindEnemy("Captain Elephant")
+        if boss then
+            KillTargetMob(boss, nil)
+        else
+            Obs2Info("Paso 2/4: esperando que aparezca Captain Elephant")
+            Obs2Fly(OBS2_ELEPHANT + Vector3.new(0, 60, 0), 15)
+            task.wait(2)
+        end
+        return true
+
+    elseif prog == 2 then
+        Obs2Info("Paso 3/4: yendo al punto del Ken")
+        Obs2Fly(OBS2_STEP2, 8)
+        task.wait(1)
+        return true
+
+    else -- prog == 3
+        local okS, st = pcall(function() return CommF_:InvokeServer("KenTalk", "Status") end)
+        local exp = tonumber((string.gsub(tostring(st), "%D", ""))) or 0
+        if exp >= 5000 then
+            pcall(function() CommF_:InvokeServer("KenTalk2", "Start") end)
+            local data = LocalPlayer:FindFirstChild("Data")
+            local beli = data and data:FindFirstChild("Beli") and tonumber(data.Beli.Value) or 0
+            local hasAll = HasTool("Fruit Bowl") or (HasTool("Pineapple") and HasTool("Apple") and HasTool("Banana"))
+            if beli >= 5000000 and hasAll then
+                Obs2Info("Paso 4/4: comprando Observation V2")
+                pcall(function() CommF_:InvokeServer("CitizenQuestProgress", "Citizen") end)
+                pcall(function() CommF_:InvokeServer("KenTalk2", "Buy") end)
+                task.wait(1)
+                return true
+            elseif beli < 5000000 then
+                Obs2Info("Paso 4/4: falta beli (" .. beli .. "/5000000), sigo farmeando")
+                return false
+            end
+            Obs2Info("Paso 4/4: recogiendo frutas (Pineapple, Banana, Apple)")
+            for _, spName in ipairs({ "PineappleSpawner", "BananaSpawner", "AppleSpawner" }) do
+                local sp = Workspace:FindFirstChild(spName)
+                local tool = sp and sp:FindFirstChildOfClass("Tool")
+                local handle = tool and tool:FindFirstChild("Handle")
+                if handle then
+                    TweenTo(handle.CFrame)
+                    pcall(function()
+                        local h = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+                        if h and firetouchinterest then
+                            firetouchinterest(h, handle, 0)
+                            task.wait(0.1)
+                            firetouchinterest(h, handle, 1)
+                        end
+                    end)
+                    task.wait(0.5)
+                end
+            end
+            task.wait(1)
+            return true
+        end
+
+        -- Entrenar Observation: activar Ken (E) y quedarse junto al Marine Commodore sin atacarlo
+        Obs2Info("Paso 4/4: entrenando Observation " .. exp .. "/5000")
+        local blur = Lighting:FindFirstChild("Blur")
+        local obsOn = blur and blur.Enabled
+        local boss = Obs2FindEnemy("Marine Commodore")
+        if not obsOn then
+            if boss then Obs2Fly((boss.HumanoidRootPart.CFrame * CFrame.new(0, 0, 50)).Position, 20) end
+            pcall(function()
+                VirtualInputManager:SendKeyEvent(true, "E", false, game)
+                VirtualInputManager:SendKeyEvent(false, "E", false, game)
+            end)
+            task.wait(2)
+        elseif not boss then
+            Obs2Fly(OBS2_COMMODORE + Vector3.new(0, 60, 0), 15)
+            task.wait(1)
+        else
+            TweenTo(boss.HumanoidRootPart.CFrame * CFrame.new(0, 0, 3))
+            task.wait(0.2)
+        end
+        return true
+    end
+end
+
 -- BUCLE PRINCIPAL SIN BOTONES
 task.spawn(function()
     while IsActive() and task.wait(0.1) do
@@ -2514,6 +2702,7 @@ task.spawn(function()
                     FarmCurrentQuest()
                 end
             elseif Third_Sea then
+                if lv >= OBS2_MIN_LEVEL and Obs2Step() then return end
                 if lv < MAX_LEVEL then
                     FarmCurrentQuest()
                 else
