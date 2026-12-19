@@ -53,7 +53,11 @@ local TweenSpeedMin   = 150
 local TweenSpeedMax   = 180
 local TweenSpeed      = 165   -- vuelo recto siempre entre 150 y 180 studs/s
 local PosY            = 16
-local BringRadius     = 150
+local BringRadiusMax  = 300
+local BringRadiusMin  = 120
+local BringRadiusStep = 30
+local BringRadius     = 300
+local BringQuestKey   = nil
 local FastAttackDelay = 0.25
 local MAX_LEVEL       = 2800
 
@@ -882,7 +886,8 @@ local function QuantumBringEnemies(targetMob, anchorCF)
                and mob:FindFirstChild("Humanoid") and mob.Humanoid.Health > 0
                and mob:FindFirstChild("HumanoidRootPart") then
                 local mhrp = mob.HumanoidRootPart
-                if (mhrp.Position - centerCF.Position).Magnitude <= BringRadius then
+                local dist = (mhrp.Position - centerCF.Position).Magnitude
+                if dist <= BringRadius then
                     if not CollectionService:HasTag(mob, "QuantumBringTag") then
                         CollectionService:AddTag(mob, "QuantumBringTag")
                     end
@@ -900,6 +905,13 @@ local function QuantumBringEnemies(targetMob, anchorCF)
                     mob.Humanoid.WalkSpeed = 0
                     mob.Humanoid.JumpPower = 0
                     count += 1
+                elseif dist > BringRadius then
+                    -- Si el radio bajo, liberar mobs fuera del nuevo limite
+                    local bp = mhrp:FindFirstChild("BringBodyPos")
+                    if bp then bp:Destroy() end
+                    if CollectionService:HasTag(mob, "QuantumBringTag") then
+                        CollectionService:RemoveTag(mob, "QuantumBringTag")
+                    end
                 end
             end
         end
@@ -2153,6 +2165,13 @@ end
 
 local function KillTargetMob(mob, requireQuestMon)
     if not mob or not mob:FindFirstChild("Humanoid") or not mob:FindFirstChild("HumanoidRootPart") then return end
+    -- Reiniciar el radio a 300 cuando cambia la mision
+    local qKey = tostring(NameQuest or "") .. ":" .. tostring(NameMon or "")
+    if BringQuestKey ~= qKey then
+        BringQuestKey = qKey
+        BringRadius = BringRadiusMax
+    end
+
     local anchorCF = mob.HumanoidRootPart.CFrame
     local hoverCF = anchorCF * CFrame.new(0, PosY, 0)
     TweenTo(hoverCF)
@@ -2170,11 +2189,31 @@ local function KillTargetMob(mob, requireQuestMon)
 
     local nextFruitCheck = 0
     local nextEquip, nextBring = 0, 0
+    local lastHp = mob.Humanoid.Health
+    local lastProgressTick = tick()
     while IsActive() and mob.Parent and mob.Humanoid.Health > 0
           and (not requireQuestMon or HasQuestActive(requireQuestMon))
           and LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("Humanoid")
           and LocalPlayer.Character.Humanoid.Health > 0 do
         task.wait()
+        -- Detectar si se quedo bugueado sin bajarle vida al objetivo; bajar radio de 30 en 30 (300 -> 270 -> 240...)
+        local curHp = mob.Humanoid.Health
+        if curHp < lastHp then
+            lastHp = curHp
+            lastProgressTick = tick()
+        elseif tick() - lastProgressTick >= 5 then
+            lastProgressTick = tick()
+            if BringRadius > BringRadiusMin then
+                BringRadius = math.max(BringRadiusMin, BringRadius - BringRadiusStep)
+                TPLog("BRING | atascado sin dano; bajando BringRadius a " .. tostring(BringRadius) .. " studs")
+                SetStatus("Bring ajustado a " .. tostring(BringRadius) .. " studs (anti-atasco)")
+            end
+            if mob:FindFirstChild("HumanoidRootPart") then
+                anchorCF = mob.HumanoidRootPart.CFrame
+                hoverCF = anchorCF * CFrame.new(0, PosY, 0)
+            end
+        end
+
         -- Prioridad: fruta suelta. Se sale del ataque; el bucle principal va por ella y luego vuelve al farm
         if tick() >= nextFruitCheck then
             nextFruitCheck = tick() + 0.5
