@@ -1657,23 +1657,28 @@ local function EnsureIsland(e)
             getgenv().LastPortalTry = tick()
             StopTween()
             -- Coordenadas exactas capturadas del juego (remote spy)
+            local entryPos = wantFishman and Vector3.new(3864.69, 6.74, -1926.21)
+                                          or Vector3.new(61163.85, 11.68, 1819.78)
             local dest = wantFishman and Vector3.new(61163.85, 11.68, 1819.78)
                                       or Vector3.new(3864.69, 6.74, -1926.21)
+            SetStatus(wantFishman and "Yendo al portal de agua (Fishman)..." or "Yendo al portal de salida (Fishman)...")
+            if (hrp.Position - entryPos).Magnitude > 80 then
+                TweenTo(CFrame.new(entryPos + Vector3.new(0, 10, 0)))
+                task.wait(0.3)
+            end
             SetStatus(wantFishman and "Entrando a Fishman Island..." or "Saliendo de Fishman Island...")
             local ok, res = pcall(function() return CommF_:InvokeServer("requestEntrance", dest) end)
             getgenv().LastPortal = tostring(ok) .. "/" .. tostring(res)
             TPLog("PORTAL Fishman | " .. (wantFishman and "entrar" or "salir") .. " | ok=" .. tostring(ok) .. " res=" .. tostring(res) .. " | from=" .. V3(hrp.Position))
-            task.wait(0.5)
-            -- Si el servidor acepto pero no nos movio, nos colocamos en la posicion devuelta
-            pcall(function()
-                local target = (typeof(res) == "Vector3") and res or dest
-                if (hrp.Position - target).Magnitude > 300 then
-                    hrp.CFrame = CFrame.new(target + Vector3.new(0, 20, 0))
-                else
-                    hrp.CFrame = hrp.CFrame + Vector3.new(0, 20, 0)
-                end
-            end)
-            task.wait(1)
+            task.wait(0.8)
+            local curHrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+            if wantFishman and curHrp and curHrp.Position.X <= 50000 then
+                pcall(function() CommF_:InvokeServer("requestEntrance", dest) end)
+                task.wait(0.8)
+            elseif not wantFishman and curHrp and curHrp.Position.X > 50000 then
+                pcall(function() CommF_:InvokeServer("requestEntrance", dest) end)
+                task.wait(0.8)
+            end
         end
     end
     if Third_Sea and SUBMERGED_MOBS[e.mon] then
@@ -1822,27 +1827,91 @@ local function FindMeleeTool(m)
     return nil
 end
 
-local function MeleeLevel(tool)
-    local ok, v = pcall(function() return tool.Level.Value end)
-    return ok and tonumber(v) or 0
+local MELEE_MASTERY_FILE = "MeleeMastery_" .. string.gsub(LocalPlayer.Name, "[^%w_%-]", "_") .. ".txt"
+local MeleeMasteryMemory = {}
+pcall(function()
+    if isfile and isfile(MELEE_MASTERY_FILE) and readfile then
+        for line in string.gmatch(readfile(MELEE_MASTERY_FILE), "[^\r\n]+") do
+            local k, v = string.match(line, "^(.-)=(%d+)$")
+            if k and v then MeleeMasteryMemory[k] = tonumber(v) end
+        end
+    end
+end)
+
+local function SaveMeleeMastery()
+    pcall(function()
+        if writefile then
+            local lines = {}
+            for k, v in pairs(MeleeMasteryMemory) do
+                table.insert(lines, tostring(k) .. "=" .. tostring(v))
+            end
+            writefile(MELEE_MASTERY_FILE, table.concat(lines, "\n"))
+        end
+    end)
 end
 
--- Siguiente estilo (que ya tenemos) con maestria < MELEE_TARGET; nil si todos estan listos
+local function MeleeLevel(tool)
+    if not tool then return 0 end
+    local val = 0
+    pcall(function()
+        local lvObj = tool:FindFirstChild("Level") or tool:FindFirstChild("Mastery")
+        if lvObj and lvObj.Value then
+            val = tonumber(lvObj.Value) or 0
+        elseif tool:GetAttribute("Level") then
+            val = tonumber(tool:GetAttribute("Level")) or 0
+        elseif tool:GetAttribute("Mastery") then
+            val = tonumber(tool:GetAttribute("Mastery")) or 0
+        end
+    end)
+    return val
+end
+
+local function GetCurrentOwnedMelee()
+    for _, m in ipairs(MELEES) do
+        local t = FindMeleeTool(m)
+        if t then
+            local lvl = MeleeLevel(t)
+            if lvl > (MeleeMasteryMemory[m.name] or 0) then
+                MeleeMasteryMemory[m.name] = lvl
+                SaveMeleeMastery()
+            end
+            return m, t, math.max(lvl, MeleeMasteryMemory[m.name] or 0)
+        end
+    end
+    return nil, nil, 0
+end
+
+local function GetSavedMastery(styleName)
+    local def = MeleeByName[styleName]
+    local t = def and FindMeleeTool(def)
+    local cur = t and MeleeLevel(t) or 0
+    local mem = MeleeMasteryMemory[styleName] or 0
+    if cur > mem then
+        MeleeMasteryMemory[styleName] = cur
+        SaveMeleeMastery()
+        return cur
+    end
+    return mem
+end
+
+-- Prioridad inicial: Combat si no hay estilo superior; si ya hay un estilo, entrenarlo hasta 450
 local trainCache, trainAt = nil, 0
 local function GetMeleeStyle()
-    if tick() - trainAt > 3 then
+    if tick() - trainAt > 2 then
         trainAt = tick()
         trainCache = nil
+        local curM, curT, curLvl = GetCurrentOwnedMelee()
         local prog = {}
         for _, m in ipairs(MELEES) do
-            local t = FindMeleeTool(m)
-            if t then
-                local lvl = MeleeLevel(t)
+            local lvl = GetSavedMastery(m.name)
+            if (curM and curM.name == m.name) or lvl > 0 then
                 table.insert(prog, m.name .. " " .. lvl .. "/" .. MELEE_TARGET)
-                if not trainCache and lvl < MELEE_TARGET then trainCache = t.Name end
             end
         end
-        getgenv().MeleeProgress = (#prog > 0) and table.concat(prog, " | ") or "ninguno comprado aun"
+        if curT then
+            trainCache = curT.Name
+        end
+        getgenv().MeleeProgress = (#prog > 0) and table.concat(prog, " | ") or "Combat (inicial)"
     end
     if trainCache then return trainCache end
     return (Second_Sea and HasTool("Dragon Breath")) and "Dragon Breath" or "Combat"
@@ -1851,9 +1920,7 @@ end
 local function MeleePrereqsOk(m)
     if not m.pre then return true end
     for _, req in ipairs(m.pre) do
-        local def = MeleeByName[req[1]]
-        local t = def and FindMeleeTool(def)
-        if not t or MeleeLevel(t) < req[2] then return false end
+        if GetSavedMastery(req[1]) < req[2] then return false end
     end
     return true
 end
@@ -1874,23 +1941,41 @@ local function GoBuyMelee(m)
         if not hrp or hrp.Position.Y >= SKY_HIGH_MIN_Y then return end
     end
 
-    -- Fishman Island: portal del juego (ida y vuelta), igual que para los mobs de Fishman
+    -- Fishman Island: volar primero a la entrada del portal de agua y luego usar requestEntrance
     local fishDest = Vector3.new(61163.85, 11.68, 1819.78)
     local fishOut  = Vector3.new(3864.69, 6.74, -1926.21)
-    local function UsePortal(dest)
+    local function UsePortal(entryPos, dest, expectInside)
         getgenv().LastPortalTry = tick()
-        local ok, res = pcall(function() return CommF_:InvokeServer("requestEntrance", dest) end)
-        TPLog("PORTAL Melee | " .. m.name .. " | ok=" .. tostring(ok) .. " res=" .. tostring(res))
-        task.wait(0.5)
-        local h = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-        local target = (typeof(res) == "Vector3") and res or dest
-        if h and (h.Position - target).Magnitude > 300 then
-            h.CFrame = CFrame.new(target + Vector3.new(0, 20, 0))
+        for attempt = 1, 3 do
+            local h = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+            if not h then return false end
+            if (h.Position - entryPos).Magnitude > 80 then
+                SetStatus("Yendo al portal de agua (" .. (expectInside and "entrada" or "salida") .. ")...")
+                TweenTo(CFrame.new(entryPos + Vector3.new(0, 10, 0)))
+                task.wait(0.3)
+            end
+            local ok, res = pcall(function() return CommF_:InvokeServer("requestEntrance", dest) end)
+            TPLog("PORTAL Melee intento " .. attempt .. " | " .. m.name .. " | ok=" .. tostring(ok) .. " res=" .. tostring(res))
+            task.wait(1)
+            h = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+            if h then
+                local nowInside = h.Position.X > 50000
+                if nowInside == expectInside then
+                    return true
+                end
+            end
         end
-        task.wait(1)
+        return false
     end
     local inFishman = hrp.Position.X > 50000
-    if m.fishman and not inFishman then UsePortal(fishDest) end
+    if m.fishman and not inFishman then
+        local entered = UsePortal(fishOut, fishDest, true)
+        if not entered then
+            TPLog("MELEE | " .. m.name .. " | no se pudo entrar por el portal de agua; abortando para no volar 60k studs")
+            SetStatus("No se pudo entrar al portal de Fishman Island")
+            return
+        end
+    end
 
     hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
     if not hrp then return end
@@ -1957,22 +2042,31 @@ local function GoBuyMelee(m)
         TPLog("MELEE | " .. m.name .. " | no se encontro/alcanzo al NPC '" .. tostring(npcName) .. "'; no se compra")
     end
 
-    if m.fishman then UsePortal(fishOut) end
+    if m.fishman then UsePortal(fishDest, fishOut, false) end
     getgenv().LastMeleeBuy = m.name .. " -> " .. tostring(FindMeleeTool(m) ~= nil)
 end
 
 -- Siguiente estilo del Sea actual que ya se puede comprar (nil si no hay)
+-- Regla: si tienes Combat, busca el primer estilo superior que puedas pagar;
+-- si ya tienes un estilo superior, NO cambia hasta que llegue a MELEE_TARGET (450)
 local function NextBuyCandidate()
     local sea = First_Sea and 1 or (Second_Sea and 2 or 3)
     local data = LocalPlayer:FindFirstChild("Data")
     local beliV = data and data:FindFirstChild("Beli")
     local fragV = data and data:FindFirstChild("Fragments")
-    -- Si no se puede leer el dinero, no se bloquea la compra (el servidor decide)
     local beli  = beliV and tonumber(beliV.Value) or nil
     local frags = fragV and tonumber(fragV.Value) or nil
+
+    local curM, _, curLvl = GetCurrentOwnedMelee()
+    if curM and curLvl < MELEE_TARGET then
+        getgenv().MeleeBuyInfo = curM.name .. " entrenando (" .. curLvl .. "/" .. MELEE_TARGET .. ")"
+        return nil
+    end
+
     local info
     for _, m in ipairs(MELEES) do
-        if m.sea == sea and not FindMeleeTool(m) then
+        local savedLvl = GetSavedMastery(m.name)
+        if m.sea == sea and not FindMeleeTool(m) and savedLvl < MELEE_TARGET then
             if tick() < (MeleeBuyNext[m.name] or 0) then
                 info = info or (m.name .. ": esperando para reintentar")
             elseif beli and beli < (m.beli or 0) then
@@ -1986,7 +2080,7 @@ local function NextBuyCandidate()
             end
         end
     end
-    getgenv().MeleeBuyInfo = info or "nada que comprar en este Sea"
+    getgenv().MeleeBuyInfo = info or "todos los estilos de este Sea en 450"
     return nil
 end
 
@@ -2547,6 +2641,157 @@ local function Obs2TakeQuest()
     end
 end
 
+--====================================================================
+-- 6B. OBSERVATION HAKI V1 (SABER QUEST LV 200+ + COMPRA EN SKY LV 300+)
+--====================================================================
+local function HasKenV1()
+    local char = LocalPlayer.Character
+    if char and (char:HasTag("Ken") or char:FindFirstChild("HasObv") or char:FindFirstChild("KenHaki")) then
+        return true
+    end
+    local ok, st = pcall(function() return CommF_:InvokeServer("KenTalk", "Status") end)
+    if ok and st ~= nil and tonumber(string.match(tostring(st), "%d+")) ~= nil then
+        return true
+    end
+    return false
+end
+
+local function Obs1Step()
+    if not First_Sea then return false end
+    local data = LocalPlayer:FindFirstChild("Data")
+    local lv   = data and data:FindFirstChild("Level") and data.Level.Value or 1
+    local beli = data and data:FindFirstChild("Beli") and data.Beli.Value or 0
+    if lv < 200 or HasKenV1() then return false end
+
+    local char = LocalPlayer.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    if not hrp then return false end
+
+    local jungleMap = Workspace:FindFirstChild("Map") and Workspace.Map:FindFirstChild("Jungle")
+    local desertMap = Workspace:FindFirstChild("Map") and Workspace.Map:FindFirstChild("Desert")
+    local finalPart = jungleMap and jungleMap:FindFirstChild("Final") and jungleMap.Final:FindFirstChild("Part")
+
+    if finalPart and finalPart.CanCollide then
+        -- Bajar del cielo si estamos arriba
+        if hrp.Position.Y >= SKY_HIGH_MIN_Y then
+            SkyPortal(SKY_LOW, "bajar para quest Haki de Vision")
+        end
+
+        local questPlates = jungleMap:FindFirstChild("QuestPlates")
+        local door = questPlates and questPlates:FindFirstChild("Door")
+        if door and door.CanCollide then
+            SetStatus("Haki Vision V1: pisando placas de Jungle...")
+            for _, plate in ipairs(questPlates:GetChildren()) do
+                local btn = plate:FindFirstChild("Button")
+                if btn and btn:FindFirstChild("TouchInterest") then
+                    TweenTo(btn.CFrame)
+                    task.wait(0.2)
+                end
+            end
+            return true
+        end
+
+        local burnPart = desertMap and desertMap:FindFirstChild("Burn") and desertMap.Burn:FindFirstChild("Part")
+        if burnPart and burnPart.CanCollide then
+            if not HasTool("Torch") then
+                SetStatus("Haki Vision V1: recogiendo antorcha en Jungle...")
+                local torch = jungleMap:FindFirstChild("Torch")
+                if torch then TweenTo(torch.CFrame) end
+            else
+                SetStatus("Haki Vision V1: quemando puerta en Desert...")
+                EquipWeapon("Torch")
+                TweenTo(CFrame.new(1115, 5, 4351))
+                local fire = desertMap.Burn:FindFirstChild("Fire")
+                local tObj = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("Torch")
+                if fire and tObj and tObj:FindFirstChild("Handle") and firetouchinterest then
+                    firetouchinterest(tObj.Handle, fire, 0)
+                    firetouchinterest(tObj.Handle, fire, 1)
+                end
+                task.wait(0.3)
+            end
+            return true
+        end
+
+        local okRS, prog = pcall(function() return CommF_:InvokeServer("ProQuestProgress", "RichSon") end)
+        if not okRS then return false end
+
+        if prog ~= 0 and prog ~= 1 then
+            if not HasTool("Cup") then
+                SetStatus("Haki Vision V1: recogiendo copa en Desert...")
+                TweenTo(CFrame.new(1112, 5, 4365))
+                local cupObj = desertMap and desertMap:FindFirstChild("Cup")
+                if cupObj and firetouchinterest then
+                    firetouchinterest(cupObj, hrp, 0)
+                    firetouchinterest(cupObj, hrp, 1)
+                end
+                task.wait(0.3)
+            else
+                SetStatus("Haki Vision V1: llenando copa y hablando con SickMan...")
+                EquipWeapon("Cup")
+                local cupTool = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("Cup")
+                if cupTool then
+                    pcall(function() CommF_:InvokeServer("ProQuestProgress", "FillCup", cupTool) end)
+                    pcall(function() CommF_:InvokeServer("ProQuestProgress", "SickMan") end)
+                end
+                task.wait(0.3)
+            end
+            return true
+        elseif prog == 0 then
+            local mob = nil
+            for _, e in ipairs(Workspace.Enemies:GetChildren()) do
+                if string.find(e.Name, "Mob Leader", 1, true) and e:FindFirstChild("Humanoid") and e.Humanoid.Health > 0 then
+                    mob = e
+                    break
+                end
+            end
+            if mob then
+                SetStatus("Haki Vision V1: derrotando Mob Leader...")
+                KillTargetMob(mob, nil)
+                return true
+            end
+            return false
+        elseif prog == 1 then
+            if not HasTool("Relic") then
+                SetStatus("Haki Vision V1: recogiendo Relic...")
+                TweenTo(CFrame.new(-1404, 30, 5))
+                pcall(function() CommF_:InvokeServer("ProQuestProgress", "RichSon") end)
+                task.wait(0.3)
+            else
+                SetStatus("Haki Vision V1: abriendo puerta de Saber...")
+                EquipWeapon("Relic")
+                TweenTo(CFrame.new(-1405, 30, 5))
+                task.wait(0.5)
+            end
+            return true
+        end
+    else
+        -- Puerta abierta: derrotar Saber Expert si esta vivo, o comprar Ken V1 en Sky Lv 300+
+        local saber = nil
+        for _, e in ipairs(Workspace.Enemies:GetChildren()) do
+            if string.find(e.Name, "Saber Expert", 1, true) and e:FindFirstChild("Humanoid") and e.Humanoid.Health > 0 then
+                saber = e
+                break
+            end
+        end
+        if saber then
+            SetStatus("Haki Vision V1: derrotando Saber Expert...")
+            KillTargetMob(saber, nil)
+            return true
+        end
+        if lv >= 300 and beli >= 750000 then
+            SetStatus("Comprando Haki de Vision V1 en Upper Skylands...")
+            if hrp.Position.Y < SKY_HIGH_MIN_Y then
+                SkyPortal(SKY_HIGH, "subir a comprar Haki de Vision V1")
+            end
+            TweenTo(CFrame.new(-4607.82, 872.54, -1667.56))
+            pcall(function() CommF_:InvokeServer("KenTalk", "Buy") end)
+            task.wait(0.5)
+            return true
+        end
+    end
+    return false
+end
+
 -- Devuelve true si tomo el control este ciclo (el bucle principal no farmea normal)
 local function Obs2Step()
     if tick() < Obs2PausedUntil then return false end
@@ -2677,6 +2922,8 @@ task.spawn(function()
             if First_Sea then
                 if lv >= 700 then
                     HandleSea1ToSea2()
+                elseif Obs1Step() then
+                    return
                 else
                     FarmCurrentQuest()
                 end
