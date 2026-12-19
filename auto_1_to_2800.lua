@@ -345,7 +345,6 @@ task.spawn(function()
         if getgenv().LastMeleeBuy then
             add(col(C_DIM, "Ultimo intento: ") .. col(C_TXT, esc(getgenv().LastMeleeBuy)))
         end
-        add(col(C_DIM, "Observation V2: ") .. col(C_TXT, esc(getgenv().Obs2Info or "-")))
         add("")
 
         -- PERSONAJE
@@ -527,7 +526,7 @@ task.spawn(function()
     -- Animacion de colorines del borde y barra
     task.spawn(function()
         local rot = 0
-        while sg.Parent do
+        while sg.Parent and IsActive() do
             rot = (rot + 2) % 360
             strokeGrad.Rotation = rot
             fillGrad.Offset = Vector2.new(math.sin(os.clock() * 1.5) * 0.25, 0)
@@ -537,7 +536,7 @@ task.spawn(function()
 
     -- Actualizacion de nivel, dinero, fragmentos y estado
     local n = 0
-    while sg.Parent do
+    while sg.Parent and IsActive() do
         n += 1
         pcall(function()
             local data = LocalPlayer:FindFirstChild("Data")
@@ -658,7 +657,7 @@ task.spawn(function()
     local half = math.floor(#EXP_CODES / 2)
     local sea2Idx = 1
     local sea3Idx = half + 1
-    while task.wait(5) do
+    while IsActive() and task.wait(5) do
         pcall(function()
             DetectSea()
             if First_Sea then return end
@@ -961,7 +960,7 @@ end
 -- 4. STATS, HAKI, MOVILIDAD Y AUTO GIRAR / ALMACENAR FRUTAS (QUANTUM)
 --====================================================================
 task.spawn(function()
-    while task.wait(0.3) do
+    while IsActive() and task.wait(0.3) do
         pcall(function()
             local data = LocalPlayer:FindFirstChild("Data")
             if not data or not data.Points then return end
@@ -991,7 +990,7 @@ local function CoreAbilitiesUnlocked()
 end
 
 task.spawn(function()
-    while task.wait(2) do
+    while IsActive() and task.wait(2) do
         pcall(function()
             local char = LocalPlayer.Character
             if not char then return end
@@ -1025,10 +1024,6 @@ task.spawn(function()
             if char:HasTag("Buso") and not char:FindFirstChild("HasBuso") then
                 pcall(function() CommF_:InvokeServer("Buso") end)
                 pcall(function() CommE_:FireServer("Buso", true) end)
-            end
-            -- Instinct / Observation (Lv 300 - $750,000)
-            if lv >= 300 and beli >= 750000 then
-                pcall(function() CommF_:InvokeServer("KenTalk", "Buy") end)
             end
             local hasObv = char:FindFirstChild("HasObv") or char:FindFirstChild("KenHaki")
             if hasObv and hasObv:IsA("BoolValue") and not hasObv.Value then
@@ -1078,7 +1073,7 @@ getgenv().FruitLogFile = FRUIT_LOG_FILE
 -- Fruta aleatoria (Cousin/DLCBoxData, igual que Quantum). El servidor responde:
 -- 1 = comprada, 2 = falta dinero, 3 = requiere Lv 50.
 task.spawn(function()
-    while task.wait(1) do
+    while IsActive() and task.wait(1) do
         pcall(function()
             local data = LocalPlayer:FindFirstChild("Data")
             local char = LocalPlayer.Character
@@ -1139,7 +1134,7 @@ end)
 -- Auto guardar frutas (bloque aparte: si falla la compra, esto sigue funcionando)
 task.spawn(function()
     local storeCooldown = {}
-    while task.wait(1) do
+    while IsActive() and task.wait(1) do
         pcall(function()
             -- No guardar mientras se usa una fruta para Trevor
             if tick() < (getgenv().HoldFruitUntil or 0) then return end
@@ -1533,6 +1528,8 @@ local function InSkyZone()
     return flat < 800 and math.abs(p.Y - SKY_LOW.Y) < 300
 end
 
+local GetMeleeStyle
+
 local function IsInUpperSky()
     local h = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
     return h ~= nil and h.Position.Y >= SKY_HIGH_MIN_Y
@@ -1580,7 +1577,7 @@ local function GoUpperSkyInner()
             bv.Velocity = Vector3.zero
             bv.Parent = hrp
         end
-        EquipWeapon("Combat")
+        EquipWeapon(GetMeleeStyle and GetMeleeStyle() or "Combat")
 
         local clouds = GetCloudsNear(spotPos, done)
         TPLog(string.format("CLOUD | punto %d %s | nubes en radio=%d", si, V3(spotPos), #clouds))
@@ -1893,7 +1890,7 @@ end
 
 -- Prioridad inicial: Combat si no hay estilo superior; si ya hay un estilo, entrenarlo hasta 450
 local trainCache, trainAt = nil, 0
-local function GetMeleeStyle()
+GetMeleeStyle = function()
     if tick() - trainAt > 2 then
         trainAt = tick()
         trainCache = nil
@@ -2578,6 +2575,34 @@ local function CollectSpawnedFruit()
     if not fruit then return false end
 
     FruitTries[fruit] = (FruitTries[fruit] or 0) + 1
+    -- Fishman Island (Sea 1): siempre usar el portal de agua para cruzar entre mainland y Fishman
+    if First_Sea then
+        local inFishman      = hrp.Position.X > 50000
+        local fruitInFishman = handle.Position.X > 50000
+        if inFishman ~= fruitInFishman then
+            StopTween()
+            local entryPos = fruitInFishman and Vector3.new(3864.69, 6.74, -1926.21)
+                                            or Vector3.new(61163.85, 11.68, 1819.78)
+            local dest     = fruitInFishman and Vector3.new(61163.85, 11.68, 1819.78)
+                                            or Vector3.new(3864.69, 6.74, -1926.21)
+            SetStatus(fruitInFishman and "Yendo al portal de agua (fruta en Fishman)..." or "Yendo al portal de salida (fruta afuera)...")
+            if (hrp.Position - entryPos).Magnitude > 80 then
+                TweenTo(CFrame.new(entryPos + Vector3.new(0, 10, 0)))
+                task.wait(0.3)
+            end
+            for _ = 1, 3 do
+                pcall(function() CommF_:InvokeServer("requestEntrance", dest) end)
+                task.wait(1)
+                hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+                if hrp and (hrp.Position.X > 50000) == fruitInFishman then break end
+            end
+            if not hrp or (hrp.Position.X > 50000) ~= fruitInFishman then
+                TPLog("FRUTA | no se pudo cruzar el portal de Fishman; no vuelo manualmente")
+                return false
+            end
+        end
+    end
+
     -- Cielo (Sea 1): si el personaje y la fruta no estan en la misma zona (arriba/abajo),
     -- usar la puerta (portal) del juego primero. Nunca volar entre cielo superior y suelo.
     if First_Sea then
@@ -2617,334 +2642,6 @@ local function CollectSpawnedFruit()
     return true
 end
 
---====================================================================
--- OBSERVATION V2 (Sea 3, Floating Turtle) - puzzle del Citizen (como Banana/Quantum)
---   0: 50 Forest Pirates | 1: boss Captain Elephant | 2: ir al punto del Ken
---   3: Observation con 5000 de exp (entrenar con Marine Commodore) + Fruit Bowl
--- Todo volando con tween (sin tp). Si algo falla 3 veces se pausa 15 min.
---====================================================================
-local Lighting = game:GetService("Lighting")
-local OBS2_NPC       = Vector3.new(-12441.5908, 331.4884, -7676.1970)
-local OBS2_STEP2     = Vector3.new(-12513.80, 336.167, -9872.91)
-local OBS2_PIRATES   = Vector3.new(-13225.81, 428.19, -7753.12)
-local OBS2_ELEPHANT  = Vector3.new(-13233, 332, -7626)
-local OBS2_COMMODORE = Vector3.new(2490.08, 190.42, -7160.05)
-local OBS2_MIN_LEVEL = 1800
-local Obs2Fails, Obs2PausedUntil = 0, 0
-
-local function Obs2Info(txt) getgenv().Obs2Info = txt end
-
-local function Obs2FindEnemy(name)
-    for _, mob in ipairs(Workspace.Enemies:GetChildren()) do
-        if string.find(mob.Name, name, 1, true) and mob:FindFirstChild("Humanoid")
-           and mob.Humanoid.Health > 0 and mob:FindFirstChild("HumanoidRootPart") then
-            return mob
-        end
-    end
-    return nil
-end
-
-local function Obs2Fly(pos, tol)
-    local h = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-    if h and (h.Position - pos).Magnitude > (tol or 12) then
-        TweenTo(CFrame.new(pos))
-    end
-end
-
--- Toma la mision del Citizen (si hay otra mision puesta, la abandona primero)
-local function Obs2TakeQuest()
-    local title = QuestWindowTitle()
-    if title then
-        pcall(function() CommF_:InvokeServer("AbandonQuest") end)
-        task.wait(0.4)
-    end
-    Obs2Fly(OBS2_NPC, 8)
-    pcall(function() CommF_:InvokeServer("StartQuest", "CitizenQuest", 1) end)
-    task.wait(0.6)
-    if not QuestWindowTitle() then
-        Obs2Fails += 1
-        if Obs2Fails >= 3 then
-            Obs2PausedUntil = tick() + 900
-            Obs2Fails = 0
-            Obs2Info("no pude tomar la mision del Citizen; pausa 15 min")
-        end
-    else
-        Obs2Fails = 0
-    end
-end
-
---====================================================================
--- 6B. OBSERVATION HAKI V1 (SABER QUEST LV 200+ + COMPRA EN SKY LV 300+)
---====================================================================
-local function HasKenV1()
-    local char = LocalPlayer.Character
-    if char and (char:HasTag("Ken") or char:FindFirstChild("HasObv") or char:FindFirstChild("KenHaki")) then
-        return true
-    end
-    local ok, st = pcall(function() return CommF_:InvokeServer("KenTalk", "Status") end)
-    if ok and st ~= nil and tonumber(string.match(tostring(st), "%d+")) ~= nil then
-        return true
-    end
-    return false
-end
-
-local function Obs1Step()
-    if not First_Sea then return false end
-    local data = LocalPlayer:FindFirstChild("Data")
-    local lv   = data and data:FindFirstChild("Level") and data.Level.Value or 1
-    local beli = data and data:FindFirstChild("Beli") and data.Beli.Value or 0
-    if lv < 200 or HasKenV1() then return false end
-
-    local char = LocalPlayer.Character
-    local hrp = char and char:FindFirstChild("HumanoidRootPart")
-    if not hrp then return false end
-
-    local jungleMap = Workspace:FindFirstChild("Map") and Workspace.Map:FindFirstChild("Jungle")
-    local desertMap = Workspace:FindFirstChild("Map") and Workspace.Map:FindFirstChild("Desert")
-    local finalPart = jungleMap and jungleMap:FindFirstChild("Final") and jungleMap.Final:FindFirstChild("Part")
-
-    if finalPart and finalPart.CanCollide then
-        -- Bajar del cielo si estamos arriba (sin SkyPortal)
-        if hrp.Position.Y >= SKY_HIGH_MIN_Y then
-            SetStatus("Bajando recto para quest Haki de Vision...")
-            TweenTo(CFrame.new(SKY_LOW))
-        end
-
-        local questPlates = jungleMap:FindFirstChild("QuestPlates")
-        local door = questPlates and questPlates:FindFirstChild("Door")
-        if door and door.CanCollide then
-            SetStatus("Haki Vision V1: pisando placas de Jungle...")
-            for _, plate in ipairs(questPlates:GetChildren()) do
-                local btn = plate:FindFirstChild("Button")
-                if btn and btn:FindFirstChild("TouchInterest") then
-                    TweenTo(btn.CFrame)
-                    task.wait(0.2)
-                end
-            end
-            return true
-        end
-
-        local burnPart = desertMap and desertMap:FindFirstChild("Burn") and desertMap.Burn:FindFirstChild("Part")
-        if burnPart and burnPart.CanCollide then
-            if not HasTool("Torch") then
-                SetStatus("Haki Vision V1: recogiendo antorcha en Jungle...")
-                local torch = jungleMap:FindFirstChild("Torch")
-                if torch then TweenTo(torch.CFrame) end
-            else
-                SetStatus("Haki Vision V1: quemando puerta en Desert...")
-                EquipWeapon("Torch")
-                TweenTo(CFrame.new(1115, 5, 4351))
-                local fire = desertMap.Burn:FindFirstChild("Fire")
-                local tObj = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("Torch")
-                if fire and tObj and tObj:FindFirstChild("Handle") and firetouchinterest then
-                    firetouchinterest(tObj.Handle, fire, 0)
-                    firetouchinterest(tObj.Handle, fire, 1)
-                end
-                task.wait(0.3)
-            end
-            return true
-        end
-
-        local okRS, prog = pcall(function() return CommF_:InvokeServer("ProQuestProgress", "RichSon") end)
-        if not okRS then return false end
-
-        if prog ~= 0 and prog ~= 1 then
-            if not HasTool("Cup") then
-                SetStatus("Haki Vision V1: recogiendo copa en Desert...")
-                TweenTo(CFrame.new(1112, 5, 4365))
-                local cupObj = desertMap and desertMap:FindFirstChild("Cup")
-                if cupObj and firetouchinterest then
-                    firetouchinterest(cupObj, hrp, 0)
-                    firetouchinterest(cupObj, hrp, 1)
-                end
-                task.wait(0.3)
-            else
-                SetStatus("Haki Vision V1: llenando copa y hablando con SickMan...")
-                EquipWeapon("Cup")
-                local cupTool = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("Cup")
-                if cupTool then
-                    pcall(function() CommF_:InvokeServer("ProQuestProgress", "FillCup", cupTool) end)
-                    pcall(function() CommF_:InvokeServer("ProQuestProgress", "SickMan") end)
-                end
-                task.wait(0.3)
-            end
-            return true
-        elseif prog == 0 then
-            local mob = nil
-            for _, e in ipairs(Workspace.Enemies:GetChildren()) do
-                if string.find(e.Name, "Mob Leader", 1, true) and e:FindFirstChild("Humanoid") and e.Humanoid.Health > 0 then
-                    mob = e
-                    break
-                end
-            end
-            if mob then
-                SetStatus("Haki Vision V1: derrotando Mob Leader...")
-                KillTargetMob(mob, nil)
-                return true
-            end
-            return false
-        elseif prog == 1 then
-            if not HasTool("Relic") then
-                SetStatus("Haki Vision V1: recogiendo Relic...")
-                TweenTo(CFrame.new(-1404, 30, 5))
-                pcall(function() CommF_:InvokeServer("ProQuestProgress", "RichSon") end)
-                task.wait(0.3)
-            else
-                SetStatus("Haki Vision V1: abriendo puerta de Saber...")
-                EquipWeapon("Relic")
-                TweenTo(CFrame.new(-1405, 30, 5))
-                task.wait(0.5)
-            end
-            return true
-        end
-    else
-        -- Puerta abierta: derrotar Saber Expert si esta vivo, o comprar Ken V1 en Sky Lv 300+
-        local saber = nil
-        for _, e in ipairs(Workspace.Enemies:GetChildren()) do
-            if string.find(e.Name, "Saber Expert", 1, true) and e:FindFirstChild("Humanoid") and e.Humanoid.Health > 0 then
-                saber = e
-                break
-            end
-        end
-        if saber then
-            SetStatus("Haki Vision V1: derrotando Saber Expert...")
-            KillTargetMob(saber, nil)
-            return true
-        end
-        if lv >= 300 and beli >= 750000 then
-            SetStatus("Subiendo por nubes para comprar Haki de Vision V1...")
-            if hrp.Position.Y < SKY_HIGH_MIN_Y then
-                if not GoUpperSky() then
-                    return false
-                end
-            end
-            SetStatus("Comprando Haki de Vision V1 en Upper Skylands...")
-            TweenTo(CFrame.new(-4607.82, 872.54, -1667.56))
-            pcall(function() CommF_:InvokeServer("KenTalk", "Buy") end)
-            task.wait(0.5)
-            return true
-        end
-    end
-    return false
-end
-
--- Devuelve true si tomo el control este ciclo (el bucle principal no farmea normal)
-local function Obs2Step()
-    if tick() < Obs2PausedUntil then return false end
-    local okP, prog = pcall(function() return CommF_:InvokeServer("CitizenQuestProgress", "Citizen") end)
-    if not okP or type(prog) ~= "number" or prog < 0 or prog > 3 then
-        Obs2Info("sin puzzle activo o ya completado (" .. tostring(prog) .. ")")
-        return false
-    end
-    local char = LocalPlayer.Character
-    local hrp = char and char:FindFirstChild("HumanoidRootPart")
-    if not hrp then return false end
-    StopTween()
-
-    if prog == 0 then
-        local title = QuestWindowTitle()
-        if not (title and string.find(title, "/50%)")) then
-            Obs2Info("Paso 1/4: tomando mision (50 Forest Pirates)")
-            Obs2TakeQuest()
-            return true
-        end
-        Obs2Info("Paso 1/4: matando Forest Pirates | " .. tostring(title))
-        local mob = Obs2FindEnemy("Forest Pirate")
-        if mob then
-            KillTargetMob(mob, nil)
-        else
-            Obs2Fly(OBS2_PIRATES + Vector3.new(0, 60, 0), 15)
-            task.wait(1)
-        end
-        return true
-
-    elseif prog == 1 then
-        local title = QuestWindowTitle()
-        if not (title and string.find(title, "/1%)")) then
-            Obs2Info("Paso 2/4: tomando mision (Captain Elephant)")
-            Obs2TakeQuest()
-            return true
-        end
-        Obs2Info("Paso 2/4: Captain Elephant | " .. tostring(title))
-        local boss = Obs2FindEnemy("Captain Elephant")
-        if boss then
-            KillTargetMob(boss, nil)
-        else
-            Obs2Info("Paso 2/4: esperando que aparezca Captain Elephant")
-            Obs2Fly(OBS2_ELEPHANT + Vector3.new(0, 60, 0), 15)
-            task.wait(2)
-        end
-        return true
-
-    elseif prog == 2 then
-        Obs2Info("Paso 3/4: yendo al punto del Ken")
-        Obs2Fly(OBS2_STEP2, 8)
-        task.wait(1)
-        return true
-
-    else -- prog == 3
-        local okS, st = pcall(function() return CommF_:InvokeServer("KenTalk", "Status") end)
-        local exp = tonumber((string.gsub(tostring(st), "%D", ""))) or 0
-        if exp >= 5000 then
-            pcall(function() CommF_:InvokeServer("KenTalk2", "Start") end)
-            local data = LocalPlayer:FindFirstChild("Data")
-            local beli = data and data:FindFirstChild("Beli") and tonumber(data.Beli.Value) or 0
-            local hasAll = HasTool("Fruit Bowl") or (HasTool("Pineapple") and HasTool("Apple") and HasTool("Banana"))
-            if beli >= 5000000 and hasAll then
-                Obs2Info("Paso 4/4: comprando Observation V2")
-                pcall(function() CommF_:InvokeServer("CitizenQuestProgress", "Citizen") end)
-                pcall(function() CommF_:InvokeServer("KenTalk2", "Buy") end)
-                task.wait(1)
-                return true
-            elseif beli < 5000000 then
-                Obs2Info("Paso 4/4: falta beli (" .. beli .. "/5000000), sigo farmeando")
-                return false
-            end
-            Obs2Info("Paso 4/4: recogiendo frutas (Pineapple, Banana, Apple)")
-            for _, spName in ipairs({ "PineappleSpawner", "BananaSpawner", "AppleSpawner" }) do
-                local sp = Workspace:FindFirstChild(spName)
-                local tool = sp and sp:FindFirstChildOfClass("Tool")
-                local handle = tool and tool:FindFirstChild("Handle")
-                if handle then
-                    TweenTo(handle.CFrame)
-                    pcall(function()
-                        local h = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-                        if h and firetouchinterest then
-                            firetouchinterest(h, handle, 0)
-                            task.wait(0.1)
-                            firetouchinterest(h, handle, 1)
-                        end
-                    end)
-                    task.wait(0.5)
-                end
-            end
-            task.wait(1)
-            return true
-        end
-
-        -- Entrenar Observation: activar Ken (E) y quedarse junto al Marine Commodore sin atacarlo
-        Obs2Info("Paso 4/4: entrenando Observation " .. exp .. "/5000")
-        local blur = Lighting:FindFirstChild("Blur")
-        local obsOn = blur and blur.Enabled
-        local boss = Obs2FindEnemy("Marine Commodore")
-        if not obsOn then
-            if boss then Obs2Fly((boss.HumanoidRootPart.CFrame * CFrame.new(0, 0, 50)).Position, 20) end
-            pcall(function()
-                VirtualInputManager:SendKeyEvent(true, "E", false, game)
-                VirtualInputManager:SendKeyEvent(false, "E", false, game)
-            end)
-            task.wait(2)
-        elseif not boss then
-            Obs2Fly(OBS2_COMMODORE + Vector3.new(0, 60, 0), 15)
-            task.wait(1)
-        else
-            TweenTo(boss.HumanoidRootPart.CFrame * CFrame.new(0, 0, 3))
-            task.wait(0.2)
-        end
-        return true
-    end
-end
-
 -- BUCLE PRINCIPAL SIN BOTONES
 -- Prioridad: 1. Fruta spawneada (siempre) -> 2. Haki -> 3. Estilos de pelea (Combat no requiere 450) -> 4. Nivel / Sea
 task.spawn(function()
@@ -2958,13 +2655,10 @@ task.spawn(function()
             local frags = LocalPlayer.Data.Fragments.Value
 
             if First_Sea then
-                -- 2. Haki de Vision V1 siempre principal
-                if lv >= 200 and Obs1Step() then return end
-
-                -- 3. Estilos de pelea apenas tengas dinero (si es Combat inicial) o maestria >= 450
+                -- 2. Estilos de pelea apenas tengas dinero (si es Combat inicial) o maestria >= 450
                 if CoreAbilitiesUnlocked() and MaybeBuyMelees() then return end
 
-                -- 4. Progresion de Sea 1 -> Sea 2 / Farm de nivel
+                -- 3. Progresion de Sea 1 -> Sea 2 / Farm de nivel
                 if lv >= 700 then
                     HandleSea1ToSea2()
                 else
@@ -2995,7 +2689,6 @@ task.spawn(function()
                     FarmCurrentQuest()
                 end
             elseif Third_Sea then
-                if lv >= OBS2_MIN_LEVEL and Obs2Step() then return end
                 if MaybeBuyMelees() then return end
                 if lv < MAX_LEVEL then
                     FarmCurrentQuest()
