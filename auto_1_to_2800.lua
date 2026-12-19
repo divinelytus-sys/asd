@@ -961,11 +961,11 @@ function CheckLevel()
                 local npc = (Workspace:FindFirstChild("NPCs") and Workspace.NPCs:FindFirstChild("Marine Leader"))
                     or (ReplicatedStorage:FindFirstChild("NPCs") and ReplicatedStorage.NPCs:FindFirstChild("Marine Leader"))
                 e = { mon = "Trainee", quest = "MarineQuest", qlv = 1,
-                      cq = (npc and npc:FindFirstChild("HumanoidRootPart") and npc.HumanoidRootPart.CFrame) or CFrame.new(-2710.1, 24.5, 2104.2),
+                      cq = (npc and npc:FindFirstChild("HumanoidRootPart") and npc.HumanoidRootPart.CFrame) or CFrame.new(-2655.28, 30.57, 2113.72),
                       cm = CFrame.new(-2768.0, 24.5, 2140.0) }
             else
                 e = { mon = "Bandit", quest = "BanditQuest1", qlv = 1,
-                      cq = CFrame.new(1060.9, 16.5, 1547.8), cm = CFrame.new(1038.6, 41.3, 1576.5) }
+                      cq = CFrame.new(1051.8, 14.5, 1557.7), cm = CFrame.new(1038.6, 41.3, 1576.5) }
             end
         else
             e = PickQuestEntry(QUEST_DATA.Sea1, Lv)
