@@ -1306,16 +1306,28 @@ local function HandleSea2ToSea3()
     -- Bartilo == 3 -> Trevor + Don Swan + rip_indra
     if CommF_:InvokeServer("TalkTrevor", "1") ~= 0 then
         local fruitForTrevor = nil
+        local excludedHighValue = {
+            "Magnet", "Kitsune", "Dragon", "Leopard", "Yeti",
+            "Gas", "Dough", "Spirit", "T-Rex", "Mammoth",
+            "Venom", "Control", "Portal", "Buddha", "Rumble"
+        }
+        local function IsSafeForTrevor(fruitName)
+            for _, bad in ipairs(excludedHighValue) do
+                if string.find(fruitName, bad, 1, true) then
+                    return false
+                end
+            end
+            return true
+        end
+
+        -- Prioridad: Quake primero, luego otras frutas $1M+ sin tocar alto valor
         local millionFruits = {
-            "Quake-Quake", "Human-Human: Buddha", "Love-Love", "Spider-Spider",
-            "Sound-Sound", "Phoenix-Phoenix", "Portal-Portal", "Rumble-Rumble",
-            "Pain-Pain", "Blizzard-Blizzard", "Gravity-Gravity", "Mammoth-Mammoth",
-            "T-Rex-T-Rex", "Dough-Dough", "Shadow-Shadow", "Venom-Venom",
-            "Control-Control", "Gas-Gas", "Spirit-Spirit", "Leopard-Leopard",
-            "Yeti-Yeti", "Kitsune-Kitsune", "Dragon-Dragon"
+            "Quake-Quake", "Spider-Spider", "Love-Love", "Sound-Sound",
+            "Phoenix-Phoenix", "Pain-Pain", "Gravity-Gravity", "Creation-Creation",
+            "Blizzard-Blizzard", "Shadow-Shadow"
         }
         for _, v in ipairs(LocalPlayer.Backpack:GetChildren()) do
-            if string.find(v.Name, "Fruit") then
+            if string.find(v.Name, "Fruit") and IsSafeForTrevor(v.Name) then
                 fruitForTrevor = v
                 break
             end
@@ -1325,7 +1337,7 @@ local function HandleSea2ToSea3()
                 local ok = pcall(function() CommF_:InvokeServer("LoadFruit", fName) end)
                 if ok then
                     for _, v in ipairs(LocalPlayer.Backpack:GetChildren()) do
-                        if string.find(v.Name, "Fruit") then
+                        if string.find(v.Name, "Fruit") and IsSafeForTrevor(v.Name) then
                             fruitForTrevor = v
                             break
                         end
