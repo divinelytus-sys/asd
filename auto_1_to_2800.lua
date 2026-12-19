@@ -50,8 +50,8 @@ local CommE_ = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("CommE")
 
 -- Configuracion interna automatica
 local TweenSpeed      = 280
-local PosY            = 14
-local BringRadius     = 300
+local PosY            = 16
+local BringRadius     = 150
 local FastAttackDelay = 0.25
 local MAX_LEVEL       = 2800
 
@@ -557,20 +557,38 @@ local function EquipWeapon(preferredName)
     end)
 end
 
--- Quantum BringEnemies (BodyPosition + QuantumBringTag + SimulationRadius)
-local BringCache = {}
-local function QuantumBringEnemies(targetMob)
+-- BringEnemies (radio 150, estilo Banana + Quantum: agrupa a un punto fijo sin mover al jugador)
+local function IsTargetMobName(mobName, ms)
+    if not mobName or not ms then return false end
+    if string.find(mobName, "[Boss]", 1, true) and not string.find(ms, "Boss", 1, true) then
+        return false
+    end
+    if mobName == ms then return true end
+    return string.match(mobName, "^" .. ms:gsub("([%^%$%(%)%%%.%[%]%*%+%-%?])", "%%%1") .. "%s*%[Lv%.") ~= nil
+end
+
+local function HasQuestActive(nameMon)
+    local main = LocalPlayer.PlayerGui:FindFirstChild("Main")
+    local qGui = main and main:FindFirstChild("Quest")
+    local qTitleObj = qGui and qGui:FindFirstChild("Container")
+        and qGui.Container:FindFirstChild("QuestTitle")
+        and qGui.Container.QuestTitle:FindFirstChild("Title")
+    local qTitle = (qTitleObj and qTitleObj.Text) or ""
+    return qGui ~= nil and qGui.Visible == true and string.find(qTitle, nameMon, 1, true) ~= nil
+end
+
+local function QuantumBringEnemies(targetMob, anchorCF)
     pcall(function()
         if not targetMob or not targetMob:FindFirstChild("HumanoidRootPart") then return end
-        local targetHRP = targetMob.HumanoidRootPart
-        BringCache[targetMob.Name] = targetHRP.CFrame
+        local centerCF = anchorCF or targetMob.HumanoidRootPart.CFrame
         local count = 0
         for _, mob in ipairs(Workspace.Enemies:GetChildren()) do
-            if mob ~= targetMob and mob.Name == targetMob.Name
+            if mob.Name == targetMob.Name
+               and not string.find(mob.Name, "[Boss]", 1, true)
                and mob:FindFirstChild("Humanoid") and mob.Humanoid.Health > 0
                and mob:FindFirstChild("HumanoidRootPart") then
                 local mhrp = mob.HumanoidRootPart
-                if (mhrp.Position - targetHRP.Position).Magnitude <= BringRadius then
+                if (mhrp.Position - centerCF.Position).Magnitude <= BringRadius then
                     if not CollectionService:HasTag(mob, "QuantumBringTag") then
                         CollectionService:AddTag(mob, "QuantumBringTag")
                     end
@@ -583,8 +601,10 @@ local function QuantumBringEnemies(targetMob)
                         bp.D = 600
                         bp.Parent = mhrp
                     end
-                    bp.Position = BringCache[targetMob.Name].Position
+                    bp.Position = centerCF.Position
                     mhrp.CanCollide = false
+                    mob.Humanoid.WalkSpeed = 0
+                    mob.Humanoid.JumpPower = 0
                     count += 1
                 end
             end
@@ -1097,15 +1117,41 @@ end
 --             -> Subir a Lv 1500 -> Bartilo + Trevor + Don Swan + rip_indra -> Sea 3
 --    - Sea 3: Subir hasta Lv 2800
 --====================================================================
-local function KillTargetMob(mob)
+local function KillTargetMob(mob, requireQuestMon)
     if not mob or not mob:FindFirstChild("Humanoid") or not mob:FindFirstChild("HumanoidRootPart") then return end
-    while mob.Parent and mob.Humanoid.Health > 0 and LocalPlayer.Character and LocalPlayer.Character.Humanoid.Health > 0 do
+    local anchorCF = mob.HumanoidRootPart.CFrame
+    local hoverCF = anchorCF * CFrame.new(0, PosY, 0)
+    TweenTo(hoverCF)
+
+    local char = LocalPlayer.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    local bv = nil
+    if hrp then
+        bv = hrp:FindFirstChild("BodyClip") or Instance.new("BodyVelocity")
+        bv.Name = "BodyClip"
+        bv.MaxForce = Vector3.new(1e9, 1e9, 1e9)
+        bv.Velocity = Vector3.new(0, 0, 0)
+        bv.Parent = hrp
+    end
+
+    while IsActive() and mob.Parent and mob.Humanoid.Health > 0
+          and (not requireQuestMon or HasQuestActive(requireQuestMon))
+          and LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("Humanoid")
+          and LocalPlayer.Character.Humanoid.Health > 0 do
         task.wait()
         local desiredStyle = (Second_Sea and HasTool("Dragon Breath")) and "Dragon Breath" or "Combat"
         EquipWeapon(desiredStyle)
-        QuantumBringEnemies(mob)
-        TweenTo(mob.HumanoidRootPart.CFrame * CFrame.new(0, PosY, 0))
+        local curHrp = LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+        if curHrp then
+            curHrp.CFrame = hoverCF
+            curHrp.AssemblyLinearVelocity = Vector3.zero
+        end
+        QuantumBringEnemies(mob, anchorCF)
         QuantumFastAttack(mob)
+    end
+
+    if bv and bv.Parent then
+        bv:Destroy()
     end
 end
 
@@ -1329,28 +1375,31 @@ end
 
 local function FarmCurrentQuest()
     CheckLevel()
-    if not NameQuest or not CFrameQ or not CFrameMon then return end
-    SetStatus("Farmeando " .. tostring(Ms) .. " (" .. tostring(NameQuest) .. ")")
+    if not NameQuest or not CFrameQ or not CFrameMon or not NameMon then return end
 
-    local qGui = LocalPlayer.PlayerGui:FindFirstChild("Main") and LocalPlayer.PlayerGui.Main:FindFirstChild("Quest")
-    local qTitleObj = qGui and qGui:FindFirstChild("Container") and qGui.Container:FindFirstChild("QuestTitle") and qGui.Container.QuestTitle:FindFirstChild("Title")
-    local qTitle = (qTitleObj and qTitleObj.Text) or ""
-    if qGui and (not qGui.Visible or not string.find(qTitle, NameMon, 1, true)) then
+    -- Estipular mision PRIMERO: no hacer nada hasta tener la mision activa
+    if not HasQuestActive(NameMon) then
+        SetStatus("Tomando mision: " .. tostring(NameQuest) .. "...")
         TweenTo(CFrameQ)
         CommF_:InvokeServer("StartQuest", NameQuest, QuestLv)
-        task.wait(0.2)
+        task.wait(0.35)
+        if not HasQuestActive(NameMon) then
+            return
+        end
     end
+
+    SetStatus("Farmeando " .. tostring(Ms) .. " (" .. tostring(NameQuest) .. ")")
 
     local found = nil
     for _, mob in ipairs(Workspace.Enemies:GetChildren()) do
-        if (mob.Name == Ms or string.find(mob.Name, Ms, 1, true)) and mob:FindFirstChild("Humanoid") and mob.Humanoid.Health > 0 then
+        if IsTargetMobName(mob.Name, Ms) and mob:FindFirstChild("Humanoid") and mob.Humanoid.Health > 0 then
             found = mob
             break
         end
     end
 
     if found then
-        KillTargetMob(found)
+        KillTargetMob(found, NameMon)
     else
         TweenTo(CFrameMon)
     end
