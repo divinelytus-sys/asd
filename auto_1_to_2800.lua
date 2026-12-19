@@ -49,7 +49,7 @@ local CommF_ = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("CommF_")
 local CommE_ = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("CommE")
 
 -- Configuracion interna automatica
-local TweenSpeed      = 150
+local TweenSpeed      = 180
 local PosY            = 16
 local BringRadius     = 150
 local FastAttackDelay = 0.25
@@ -1220,7 +1220,7 @@ local function FindMobCFrame(mon, nearCF)
     return nil
 end
 
--- Sin tp entre islas: todo se recorre volando (TweenSpeed = 150 studs/s).
+-- Sin tp entre islas: todo se recorre volando (TweenSpeed = 180 studs/s).
 -- Excepciones: Fishman Island (portal del juego) y Submerged Island (submarino).
 local function EnsureIsland(e)
     local char = LocalPlayer.Character
