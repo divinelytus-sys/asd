@@ -86,6 +86,79 @@ task.spawn(function()
 end)
 
 --====================================================================
+-- 0.1 GRAFICOS AL MINIMO (sin texturas, materiales planos, sin particulas/sombras/ropa)
+--====================================================================
+local LOW_GFX    = true    -- false = desactiva todo este bloque
+local DISABLE_3D = false   -- true = NO dibuja el mundo 3D (pantalla negra, maximo FPS; el panel sigue visible)
+
+local KILL_CLASSES = { Decal = true, Texture = true, SurfaceAppearance = true,
+    Shirt = true, Pants = true, ShirtGraphic = true, Accessory = true }
+local OFF_CLASSES  = { ParticleEmitter = true, Trail = true, Beam = true, Smoke = true,
+    Fire = true, Sparkles = true, PointLight = true, SpotLight = true, SurfaceLight = true }
+
+local function LowGfx(v)
+    pcall(function()
+        if KILL_CLASSES[v.ClassName] then
+            v:Destroy()
+        elseif OFF_CLASSES[v.ClassName] then
+            v.Enabled = false
+        elseif v:IsA("Explosion") then
+            v.Visible = false
+        elseif v:IsA("BasePart") and not v:IsA("Terrain") then
+            v.Material = Enum.Material.SmoothPlastic
+            v.Reflectance = 0
+            v.CastShadow = false
+            if v:IsA("MeshPart") then v.TextureID = "" end
+        end
+    end)
+end
+
+if LOW_GFX then
+    task.spawn(function()
+        local lighting = game:GetService("Lighting")
+        pcall(function() settings().Rendering.QualityLevel = Enum.QualityLevel.Level01 end)
+        pcall(function() settings().Rendering.MeshPartDetailLevel = Enum.MeshPartDetailLevel.Level04 end)
+        pcall(function() sethiddenproperty(lighting, "Technology", Enum.Technology.Legacy) end)
+        pcall(function()
+            lighting.GlobalShadows = false
+            lighting.FogEnd = 9e9
+            lighting.Brightness = 1
+            lighting.EnvironmentDiffuseScale = 0
+            lighting.EnvironmentSpecularScale = 0
+        end)
+        pcall(function()
+            local terrain = Workspace:FindFirstChildOfClass("Terrain")
+            if terrain then
+                terrain.WaterWaveSize, terrain.WaterWaveSpeed = 0, 0
+                terrain.WaterReflectance, terrain.WaterTransparency = 0, 0
+                pcall(function() sethiddenproperty(terrain, "Decoration", false) end)
+            end
+        end)
+        for _, v in ipairs(lighting:GetChildren()) do
+            pcall(function()
+                if v:IsA("PostEffect") then v.Enabled = false
+                elseif v:IsA("Atmosphere") then v.Density = 0; v.Haze = 0
+                elseif v:IsA("Clouds") then v.Enabled = false end
+            end)
+        end
+
+        -- Pasada inicial por lotes (no congela el juego)
+        local n = 0
+        for _, v in ipairs(Workspace:GetDescendants()) do
+            LowGfx(v)
+            n += 1
+            if n % 400 == 0 then task.wait() end
+        end
+        -- Todo lo nuevo (mobs, efectos, mapa que carga por streaming)
+        Workspace.DescendantAdded:Connect(LowGfx)
+
+        if DISABLE_3D then
+            pcall(function() RunService:Set3dRenderingEnabled(false) end)
+        end
+    end)
+end
+
+--====================================================================
 -- 0.5 PANEL SUPERIOR EXPANDIBLE (clic para ver lo que hace y lo que va a hacer)
 --====================================================================
 local CurrentStatusText = "Iniciando automatizacion..."
