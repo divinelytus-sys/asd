@@ -49,6 +49,314 @@ local FastAttackDelay = 0.25
 local MAX_LEVEL       = 2800
 
 --====================================================================
+-- 0. FAST FLAGS Y OPTIMIZACION DE RENDIMIENTO
+--====================================================================
+local FAST_FLAGS = {
+    DFIntTaskSchedulerTargetFps = "60",
+    FFlagTaskSchedulerLimitTargetFpsTo2402 = "False",
+    DFIntRenderingThrottleDelayInMS = "1",
+    FFlagDebugGraphicsPreferD3D11 = "True",
+    DFFlagDebugRenderForceTechnologyVoxel = "True",
+    FFlagCommitToGraphicsQualityFix = "True",
+    FFlagFixGraphicsQuality = "True",
+    FIntRomarkStartWithGraphicQualityLevel = "1",
+    DFIntDebugFRMQualityLevelOverride = "1",
+    FIntRenderShadowIntensity = "0",
+    FFlagDisablePostFx = "True",
+    FFlagNewLightAttenuation = "True",
+    FFlagFastGPULightCulling3 = "True",
+    FIntRenderLocalLightUpdatesMax = "1",
+    FIntRenderLocalLightUpdatesMin = "1",
+    FFlagDebugSkyGray = "True",
+    FIntDebugForceMSAASamples = "1",
+    FFlagGlobalWindRendering = "False",
+    FFlagGlobalWindActivated = "False",
+    DFFlagTextureQualityOverrideEnabled = "True",
+    DFIntTextureQualityOverride = "1",
+    FIntDebugTextureManagerSkipMips = "4",
+    FFlagEnableTerrainOptimizations = "True",
+    FFlagEnableTerrainFoliageOptimizations = "True",
+    FIntTerrainArraySliceSize = "0",
+    FIntFRMMinGrassDistance = "0",
+    FIntFRMMaxGrassDistance = "0",
+    FIntRenderGrassDetailStrands = "0",
+    DFIntCSGLevelOfDetailSwitchingDistance = "0",
+    DFIntCSGLevelOfDetailSwitchingDistanceL12 = "0",
+    DFIntCSGLevelOfDetailSwitchingDistanceL23 = "0",
+    DFIntCSGLevelOfDetailSwitchingDistanceL34 = "0",
+    FFlagTweenOptimizations = "True",
+    FFlagEnableNewInput = "True",
+    FFlagUseParticlesV2 = "False",
+    FFlagUseDynamicSun = "False",
+    FFlagEnableLightAttachToPart = "False",
+    FFlagPreloadAllFonts = "False",
+    FFlagEnableNewHeapSnapshots = "False",
+    DFFlagDisableDPIScale = "True",
+    FFlagHandleAltEnterFullscreenManually = "False",
+    FFlagLuaAppSystemBar = "False",
+    FFlagAdServiceEnabled = "False",
+    DFIntS2PhysicsSenderRate = "250",
+    FFlagDebugDisableTelemetryEventIngest = "True",
+    FFlagDebugDisableTelemetryPoint = "True",
+    FFlagDebugDisableTelemetryEphemeralCounter = "True",
+    FFlagDebugDisableTelemetryEphemeralStat = "True",
+    FFlagDebugDisableTelemetryV2Counter = "True",
+    FFlagDebugDisableTelemetryV2Event = "True",
+    FFlagDebugDisableTelemetryV2Stat = "True",
+    DFFlagDisableFastLogTelemetry = "True",
+    DFFlagBrowserTrackerIdTelemetryEnabled = "False",
+    DFFlagEnableLightstepReporting2 = "False",
+    DFFlagBaseNetworkMetrics = "False",
+    FFlagDebugCrashReports = "False",
+    DFIntClientLightingTechnologyChangedTelemetryHundredthsPercent = "0",
+    DFIntLightstepHTTPTransportHundredthsPercent2 = "0",
+    DFStringTelemetryV2Url = "null",
+    DFStringTelegrafHTTPTransportUrl = "null",
+    DFStringAltTelegrafHTTPTransportUrl = "null",
+    DFStringRobloxAnalyticsURL = "null",
+    DFStringHttpPointsReporterUrl = "null",
+    DFStringAltHttpPointsReporterUrl = "null",
+    DFStringLightstepToken = "null",
+    DFStringLightstepHTTPTransportUrlHost = "null",
+    DFStringLightstepHTTPTransportUrlPath = "null",
+    DFStringCrashUploadToBacktraceBaseUrl = "null",
+    DFStringCrashUploadToBacktraceWindowsPlayerToken = "null",
+    DFStringCrashUploadToBacktraceMacPlayerToken = "null",
+    FStringCoreScriptBacktraceErrorUploadToken = "null"
+}
+
+task.spawn(function()
+    local setff = setfflag or setfastflag
+    if type(setff) == "function" then
+        for flag, val in pairs(FAST_FLAGS) do
+            local ok = pcall(setff, flag, val)
+            if not ok then
+                local shortFlag = flag:gsub("^D?F[A-Z][a-z]+", "")
+                pcall(setff, shortFlag, val)
+            end
+        end
+    end
+    -- Optimizacion adicional en tiempo de ejecucion
+    pcall(function()
+        settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
+    end)
+    pcall(function()
+        local lighting = game:GetService("Lighting")
+        lighting.GlobalShadows = false
+        lighting.FogEnd = 9e9
+        for _, v in ipairs(lighting:GetChildren()) do
+            if v:IsA("PostEffect") or v:IsA("BloomEffect") or v:IsA("BlurEffect")
+               or v:IsA("SunRaysEffect") or v:IsA("ColorCorrectionEffect") or v:IsA("DepthOfFieldEffect") then
+                v.Enabled = false
+            end
+        end
+    end)
+    pcall(function()
+        local terrain = Workspace:FindFirstChildOfClass("Terrain")
+        if terrain then
+            terrain.WaterWaveSize = 0
+            terrain.WaterWaveSpeed = 0
+            terrain.WaterReflectance = 0
+            terrain.WaterTransparency = 0
+        end
+    end)
+end)
+
+--====================================================================
+-- 0.5 BARRA SUPERIOR VISUAL (COLORIDA, SIN BOTONES)
+--====================================================================
+local CurrentStatusText = "Iniciando automatizacion..."
+local UnlockedSoru  = false
+local UnlockedGeppo = false
+
+local function SetStatus(txt)
+    CurrentStatusText = tostring(txt)
+end
+
+local function HasDoubleXP()
+    local ok, res = pcall(function()
+        local gui = LocalPlayer:FindFirstChild("PlayerGui")
+        local main = gui and gui:FindFirstChild("Main")
+        local expBoost = main and (main:FindFirstChild("DoubleXP") or main:FindFirstChild("ExpBoost"))
+        if expBoost and expBoost.Visible then
+            return true
+        end
+        local data = LocalPlayer:FindFirstChild("Data")
+        local d = data and data:FindFirstChild("DoubleXP")
+        if d and tonumber(d.Value) and tonumber(d.Value) > 0 then
+            return true
+        end
+        return false
+    end)
+    return ok and res
+end
+
+task.spawn(function()
+    local parentGui = nil
+    pcall(function()
+        parentGui = (gethui and gethui()) or game:GetService("CoreGui")
+    end)
+    if not parentGui then
+        parentGui = LocalPlayer:WaitForChild("PlayerGui")
+    end
+
+    local old = parentGui:FindFirstChild("Auto2800TopBar")
+    if old then old:Destroy() end
+
+    local sg = Instance.new("ScreenGui")
+    sg.Name = "Auto2800TopBar"
+    sg.ResetOnSpawn = false
+    sg.IgnoreGuiInset = true
+    sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    sg.Parent = parentGui
+
+    local card = Instance.new("Frame")
+    card.Size = UDim2.new(0, 480, 0, 72)
+    card.Position = UDim2.new(0.5, -240, 0, 12)
+    card.BackgroundColor3 = Color3.fromRGB(16, 18, 28)
+    card.BackgroundTransparency = 0.12
+    card.BorderSizePixel = 0
+    card.Parent = sg
+
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 14)
+    corner.Parent = card
+
+    local stroke = Instance.new("UIStroke")
+    stroke.Thickness = 2
+    stroke.Parent = card
+
+    local strokeGrad = Instance.new("UIGradient")
+    strokeGrad.Color = ColorSequence.new({
+        ColorSequenceKeypoint.new(0.0, Color3.fromRGB(255, 85, 160)),
+        ColorSequenceKeypoint.new(0.33, Color3.fromRGB(90, 200, 255)),
+        ColorSequenceKeypoint.new(0.66, Color3.fromRGB(120, 255, 180)),
+        ColorSequenceKeypoint.new(1.0, Color3.fromRGB(255, 85, 160))
+    })
+    strokeGrad.Parent = stroke
+
+    local titleLabel = Instance.new("TextLabel")
+    titleLabel.Size = UDim2.new(1, -24, 0, 20)
+    titleLabel.Position = UDim2.new(0, 12, 0, 6)
+    titleLabel.BackgroundTransparency = 1
+    titleLabel.Font = Enum.Font.GothamBold
+    titleLabel.TextSize = 13
+    titleLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+    titleLabel.TextXAlignment = Enum.TextXAlignment.Left
+    titleLabel.Text = "SEA 1  •  Lv. 1 / 2800 (0.0%)"
+    titleLabel.Parent = card
+
+    local metaLabel = Instance.new("TextLabel")
+    metaLabel.Size = UDim2.new(1, -24, 0, 20)
+    metaLabel.Position = UDim2.new(0, 12, 0, 6)
+    metaLabel.BackgroundTransparency = 1
+    metaLabel.Font = Enum.Font.GothamSemibold
+    metaLabel.TextSize = 12
+    metaLabel.TextColor3 = Color3.fromRGB(170, 235, 255)
+    metaLabel.TextXAlignment = Enum.TextXAlignment.Right
+    metaLabel.Text = "$0 | 0 Frags"
+    metaLabel.Parent = card
+
+    local barBg = Instance.new("Frame")
+    barBg.Size = UDim2.new(1, -24, 0, 14)
+    barBg.Position = UDim2.new(0, 12, 0, 29)
+    barBg.BackgroundColor3 = Color3.fromRGB(32, 36, 52)
+    barBg.BorderSizePixel = 0
+    barBg.ClipsDescendants = true
+    barBg.Parent = card
+
+    local barCorner = Instance.new("UICorner")
+    barCorner.CornerRadius = UDim.new(1, 0)
+    barCorner.Parent = barBg
+
+    local barFill = Instance.new("Frame")
+    barFill.Size = UDim2.new(0.02, 0, 1, 0)
+    barFill.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+    barFill.BorderSizePixel = 0
+    barFill.Parent = barBg
+
+    local fillCorner = Instance.new("UICorner")
+    fillCorner.CornerRadius = UDim.new(1, 0)
+    fillCorner.Parent = barFill
+
+    local fillGrad = Instance.new("UIGradient")
+    fillGrad.Color = ColorSequence.new({
+        ColorSequenceKeypoint.new(0.0, Color3.fromRGB(255, 95, 109)),
+        ColorSequenceKeypoint.new(0.25, Color3.fromRGB(255, 195, 113)),
+        ColorSequenceKeypoint.new(0.5, Color3.fromRGB(72, 239, 175)),
+        ColorSequenceKeypoint.new(0.75, Color3.fromRGB(70, 195, 255)),
+        ColorSequenceKeypoint.new(1.0, Color3.fromRGB(190, 110, 255))
+    })
+    fillGrad.Parent = barFill
+
+    local statusLabel = Instance.new("TextLabel")
+    statusLabel.Size = UDim2.new(1, -24, 0, 18)
+    statusLabel.Position = UDim2.new(0, 12, 0, 48)
+    statusLabel.BackgroundTransparency = 1
+    statusLabel.Font = Enum.Font.Gotham
+    statusLabel.TextSize = 12
+    statusLabel.TextColor3 = Color3.fromRGB(220, 225, 240)
+    statusLabel.TextXAlignment = Enum.TextXAlignment.Left
+    statusLabel.TextTruncate = Enum.TextTruncate.AtEnd
+    statusLabel.Text = CurrentStatusText
+    statusLabel.Parent = card
+
+    local badgesLabel = Instance.new("TextLabel")
+    badgesLabel.Size = UDim2.new(1, -24, 0, 18)
+    badgesLabel.Position = UDim2.new(0, 12, 0, 48)
+    badgesLabel.BackgroundTransparency = 1
+    badgesLabel.Font = Enum.Font.GothamBold
+    badgesLabel.TextSize = 11
+    badgesLabel.TextColor3 = Color3.fromRGB(255, 215, 100)
+    badgesLabel.TextXAlignment = Enum.TextXAlignment.Right
+    badgesLabel.Text = ""
+    badgesLabel.Parent = card
+
+    -- Animacion de colorines del borde y barra
+    task.spawn(function()
+        local rot = 0
+        while sg.Parent do
+            rot = (rot + 2) % 360
+            strokeGrad.Rotation = rot
+            fillGrad.Offset = Vector2.new(math.sin(os.clock() * 1.5) * 0.25, 0)
+            task.wait(0.03)
+        end
+    end)
+
+    -- Actualizacion de nivel, dinero, fragmentos y estado
+    while sg.Parent do
+        pcall(function()
+            local data = LocalPlayer:FindFirstChild("Data")
+            local char = LocalPlayer.Character
+            if data then
+                local lv = data.Level.Value
+                local beli = data.Beli.Value
+                local frags = data.Fragments.Value
+                local pct = math.clamp(lv / MAX_LEVEL, 0.01, 1)
+                local seaName = Third_Sea and "SEA 3" or (Second_Sea and "SEA 2" or "SEA 1")
+
+                titleLabel.Text = string.format("%s  •  Lv. %d / %d (%.1f%%)", seaName, lv, MAX_LEVEL, pct * 100)
+                metaLabel.Text = string.format("$%d  |  %d Frags", beli, frags)
+                TweenService:Create(barFill, TweenInfo.new(0.35, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+                    Size = UDim2.new(pct, 0, 1, 0)
+                }):Play()
+
+                local tags = {}
+                if char then
+                    if char:HasTag("Buso") then table.insert(tags, "Buso") end
+                    if UnlockedSoru or char:HasTag("Soru") then table.insert(tags, "Soru") end
+                    if UnlockedGeppo or char:HasTag("Geppo") then table.insert(tags, "Geppo") end
+                end
+                if HasDoubleXP() then table.insert(tags, "2xEXP") end
+                badgesLabel.Text = table.concat(tags, " • ")
+            end
+            statusLabel.Text = "⚡ " .. CurrentStatusText
+        end)
+        task.wait(0.25)
+    end
+end)
+
+--====================================================================
 -- 1. DETECCION DE SEA (Banana / Quantum PlaceIds)
 --====================================================================
 First_Sea  = false
@@ -115,24 +423,6 @@ local function RedeemCode(code)
             CommF_:InvokeServer("EnterCode", code)
         end
     end)
-end
-
-local function HasDoubleXP()
-    local ok, res = pcall(function()
-        local gui = LocalPlayer:FindFirstChild("PlayerGui")
-        local main = gui and gui:FindFirstChild("Main")
-        local expBoost = main and (main:FindFirstChild("DoubleXP") or main:FindFirstChild("ExpBoost"))
-        if expBoost and expBoost.Visible then
-            return true
-        end
-        local data = LocalPlayer:FindFirstChild("Data")
-        local d = data and data:FindFirstChild("DoubleXP")
-        if d and tonumber(d.Value) and tonumber(d.Value) > 0 then
-            return true
-        end
-        return false
-    end)
-    return ok and res
 end
 
 -- Canje inmediato de codigos que NO son de EXP al entrar
@@ -204,6 +494,10 @@ local function TweenTo(targetCFrame)
     local char = LocalPlayer.Character
     local hrp = char and char:FindFirstChild("HumanoidRootPart")
     if not hrp then return end
+    if ActiveTween then
+        pcall(function() ActiveTween:Cancel() end)
+        ActiveTween = nil
+    end
     local dist = (hrp.Position - targetCFrame.Position).Magnitude
     if dist <= 18 then
         hrp.CFrame = targetCFrame
@@ -362,7 +656,7 @@ end)
 local function CoreAbilitiesUnlocked()
     local char = LocalPlayer.Character
     if not char then return false end
-    return char:HasTag("Geppo") and char:HasTag("Buso") and char:HasTag("Soru")
+    return char:HasTag("Buso") and (UnlockedSoru or char:HasTag("Soru")) and (UnlockedGeppo or char:HasTag("Geppo"))
 end
 
 task.spawn(function()
@@ -373,18 +667,26 @@ task.spawn(function()
             local beli = LocalPlayer.Data.Beli.Value
             local lv   = LocalPlayer.Data.Level.Value
 
-            -- Prioridad estricta: 1) Buso Haki ($25k) -> 2) TP rapido / Soru ($100k) -> 3) Saltar 10 veces / Geppo ($10k)
+            -- Prioridad estricta: 1. Buso Haki ($25k) -> 2. TP rapido / Soru ($100k) -> 3. Saltar 10 veces / Geppo ($10k)
             if not char:HasTag("Buso") then
                 if beli >= 25000 then
                     pcall(function() CommF_:InvokeServer("BuyHaki", "Buso") end)
                 end
-            elseif not char:HasTag("Soru") then
-                if beli >= 100000 then
-                    pcall(function() CommF_:InvokeServer("BuyHaki", "Soru") end)
+            elseif not UnlockedSoru and not char:HasTag("Soru") then
+                local ok, res = pcall(function() return CommF_:InvokeServer("BuyHaki", "Soru") end)
+                if ok and (res == 0 or res == true or (type(res) == "string" and string.find(res:lower(), "already"))) then
+                    UnlockedSoru = true
+                elseif beli >= 100000 then
+                    local ok2, res2 = pcall(function() return CommF_:InvokeServer("BuyHaki", "Soru") end)
+                    if ok2 and res2 ~= false then UnlockedSoru = true end
                 end
-            elseif not char:HasTag("Geppo") then
-                if beli >= 10000 then
-                    pcall(function() CommF_:InvokeServer("BuyHaki", "Geppo") end)
+            elseif not UnlockedGeppo and not char:HasTag("Geppo") then
+                local ok, res = pcall(function() return CommF_:InvokeServer("BuyHaki", "Geppo") end)
+                if ok and (res == 0 or res == true or (type(res) == "string" and string.find(res:lower(), "already"))) then
+                    UnlockedGeppo = true
+                elseif beli >= 10000 then
+                    local ok2, res2 = pcall(function() return CommF_:InvokeServer("BuyHaki", "Geppo") end)
+                    if ok2 and res2 ~= false then UnlockedGeppo = true end
                 end
             end
 
@@ -790,6 +1092,7 @@ local function KillTargetMob(mob)
 end
 
 local function HandleSea1ToSea2()
+    SetStatus("Desbloqueando Sea 2 (Detective / Ice Admiral)...")
     local progress = CommF_:InvokeServer("DressrosaQuestProgress")
     if not progress then return end
     if not progress.UsedKey then
@@ -862,6 +1165,7 @@ local function DoRaidStep()
     local timerVisible = LocalPlayer.PlayerGui.Main.TopHUDList.RaidTimer.Visible
 
     if timerVisible or CheckInRaid() then
+        SetStatus("Haciendo Flame Raid (Frags: " .. tostring(LocalPlayer.Data.Fragments.Value) .. "/1500)")
         local mob = GetNearestRaidMob()
         if mob then
             KillTargetMob(mob)
@@ -871,7 +1175,7 @@ local function DoRaidStep()
                 TweenTo(isl.CFrame * CFrame.new(0, 60, 0))
             end
         end
-        return
+        return true
     end
 
     if HasTool("Special Microchip") then
@@ -881,15 +1185,23 @@ local function DoRaidStep()
         else
             TweenTo(CFrame.new(-6438, 250, -4501))
         end
-        return
+        return true
     end
 
-    CommF_:InvokeServer("RaidsNpc", "Check")
-    CommF_:InvokeServer("RaidsNpc", "Select", "Flame")
-    task.wait(1)
+    if LocalPlayer.Data.Beli.Value >= 100000 then
+        CommF_:InvokeServer("RaidsNpc", "Check")
+        CommF_:InvokeServer("RaidsNpc", "Select", "Flame")
+        SetStatus("Comprando chip de Flame Raid...")
+        task.wait(1)
+        if HasTool("Special Microchip") then
+            return true
+        end
+    end
+    return false
 end
 
 local function HandleSea2ToSea3()
+    SetStatus("Desbloqueando Sea 3 (Bartilo / Don Swan / rip_indra)...")
     local bartilo = CommF_:InvokeServer("BartiloQuestProgress", "Bartilo")
     if bartilo == 0 then
         local qGui = LocalPlayer.PlayerGui.Main.Quest
@@ -958,15 +1270,17 @@ local function HandleSea2ToSea3()
                 end
             end
         end
-        TweenTo(CFrame.new(-339.79, 331.86, 643.83))
-        if fruitForTrevor then
-            LocalPlayer.Character.Humanoid:EquipTool(fruitForTrevor)
-            task.wait(0.2)
+        if not fruitForTrevor then
+            SetStatus("Esperando fruta $1M+ para Trevor (farmeando)...")
+            return false
         end
+        TweenTo(CFrame.new(-339.79, 331.86, 643.83))
+        LocalPlayer.Character.Humanoid:EquipTool(fruitForTrevor)
+        task.wait(0.2)
         CommF_:InvokeServer("TalkTrevor", "1")
         CommF_:InvokeServer("TalkTrevor", "2")
         CommF_:InvokeServer("TalkTrevor", "3")
-        return
+        return true
     end
 
     local zCheck = CommF_:InvokeServer("ZQuestProgress", "Check")
@@ -998,6 +1312,7 @@ end
 local function FarmCurrentQuest()
     CheckLevel()
     if not NameQuest or not CFrameQ or not CFrameMon then return end
+    SetStatus("Farmeando " .. tostring(Ms) .. " (" .. tostring(NameQuest) .. ")")
 
     local qGui = LocalPlayer.PlayerGui.Main.Quest
     if not qGui.Visible or not string.find(qGui.Container.QuestTitle.Title.Text, NameMon) then
@@ -1008,7 +1323,7 @@ local function FarmCurrentQuest()
 
     local found = nil
     for _, mob in ipairs(Workspace.Enemies:GetChildren()) do
-        if mob.Name == Ms and mob:FindFirstChild("Humanoid") and mob.Humanoid.Health > 0 then
+        if (mob.Name == Ms or string.find(mob.Name, Ms, 1, true)) and mob:FindFirstChild("Humanoid") and mob.Humanoid.Health > 0 then
             found = mob
             break
         end
@@ -1038,23 +1353,29 @@ task.spawn(function()
             elseif Second_Sea then
                 if lv >= 1200 and not HasTool("Dragon Breath") then
                     if frags >= 1500 then
+                        SetStatus("Comprando Dragon Breath...")
                         CommF_:InvokeServer("BlackbeardReward", "DragonClaw", "1")
                         CommF_:InvokeServer("BlackbeardReward", "DragonClaw", "2")
                         task.wait(0.5)
                     else
-                        DoRaidStep()
-                        return
+                        if DoRaidStep() then
+                            return
+                        end
                     end
                 end
 
                 if lv >= 1500 and HasTool("Dragon Breath") then
-                    HandleSea2ToSea3()
+                    if HandleSea2ToSea3() == false then
+                        FarmCurrentQuest()
+                    end
                 else
                     FarmCurrentQuest()
                 end
             elseif Third_Sea then
                 if lv < MAX_LEVEL then
                     FarmCurrentQuest()
+                else
+                    SetStatus("Nivel maximo 2800 alcanzado!")
                 end
             end
         end)
