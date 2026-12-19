@@ -49,7 +49,7 @@ local CommF_ = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("CommF_")
 local CommE_ = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("CommE")
 
 -- Configuracion interna automatica
-local TweenSpeed      = 180
+local TweenSpeed      = 150
 local PosY            = 16
 local BringRadius     = 150
 local FastAttackDelay = 0.25
@@ -635,21 +635,13 @@ local function TweenTo(targetCFrame)
         ActiveTween = nil
     end
     local dist = (hrp.Position - targetCFrame.Position).Magnitude
-    if dist <= 28 then
-        hrp.CFrame = targetCFrame
-        return
-    end
+    if dist < 1 then return end
     if not hrp:FindFirstChild("BodyClip") then
         local bv = Instance.new("BodyVelocity")
         bv.Name = "BodyClip"
         bv.MaxForce = Vector3.new(1e9, 1e9, 1e9)
         bv.Velocity = Vector3.new(0, 0, 0)
         bv.Parent = hrp
-    end
-    -- Viaje largo (a otra isla): levantar vuelo 28 studs antes de avanzar
-    if dist > 500 then
-        hrp.CFrame = hrp.CFrame + Vector3.new(0, 28, 0)
-        dist = (hrp.Position - targetCFrame.Position).Magnitude
     end
     local info = TweenInfo.new(dist / math.max(TweenSpeed, 1), Enum.EasingStyle.Linear, Enum.EasingDirection.Out)
     ActiveTween = TweenService:Create(hrp, info, { CFrame = targetCFrame })
@@ -773,7 +765,7 @@ local function QuantumBringEnemies(targetMob, anchorCF)
 end
 
 -- Quantum FastAttack (RE/RegisterAttack + RE/RegisterHit multi-target)
-local ATTACK_INTERVAL = 0.3   -- segundos entre golpes (antes: uno por frame)
+local ATTACK_INTERVAL = 0.4   -- segundos entre golpes (antes: uno por frame)
 local LastAttackTick = 0
 local function QuantumFastAttack(primaryMob)
     if tick() - LastAttackTick < ATTACK_INTERVAL then return end
@@ -1228,7 +1220,7 @@ local function FindMobCFrame(mon, nearCF)
     return nil
 end
 
--- Sin tp entre islas: todo se recorre volando (TweenSpeed = 180 studs/s).
+-- Sin tp entre islas: todo se recorre volando (TweenSpeed = 150 studs/s).
 -- Excepciones: Fishman Island (portal del juego) y Submerged Island (submarino).
 local function EnsureIsland(e)
     local char = LocalPlayer.Character
@@ -1411,7 +1403,10 @@ local function KillTargetMob(mob, requireQuestMon)
         EquipWeapon(desiredStyle)
         local curHrp = LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
         if curHrp then
-            curHrp.CFrame = hoverCF
+            -- Solo corregir si se desvio; suave (lerp) en vez de forzar el CFrame cada frame
+            if (curHrp.Position - hoverCF.Position).Magnitude > 3 then
+                curHrp.CFrame = curHrp.CFrame:Lerp(hoverCF, 0.35)
+            end
             curHrp.AssemblyLinearVelocity = Vector3.zero
         end
         QuantumBringEnemies(mob, anchorCF)
