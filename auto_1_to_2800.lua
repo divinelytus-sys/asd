@@ -898,11 +898,16 @@ local function QuantumBringEnemies(targetMob, anchorCF)
 end
 
 -- Quantum FastAttack (RE/RegisterAttack + RE/RegisterHit multi-target)
-local ATTACK_INTERVAL = 0.4   -- segundos entre golpes (antes: uno por frame)
+-- Ritmo de golpes que sube y baja: 0.2 -> 0.3 -> 0.4 -> 0.3 -> 0.2 -> ... (se repite)
+local ATTACK_PATTERN = { 0.2, 0.3, 0.4, 0.3 }
+local AttackIdx = 1
+local ATTACK_INTERVAL = ATTACK_PATTERN[1]   -- segundos hasta el siguiente golpe
 local LastAttackTick = 0
 local function QuantumFastAttack(primaryMob)
     if tick() - LastAttackTick < ATTACK_INTERVAL then return end
     LastAttackTick = tick()
+    AttackIdx = AttackIdx % #ATTACK_PATTERN + 1
+    ATTACK_INTERVAL = ATTACK_PATTERN[AttackIdx]
     pcall(function()
         local char = LocalPlayer.Character
         local hrp = char and char:FindFirstChild("HumanoidRootPart")
@@ -1753,6 +1758,201 @@ end
 --             -> Subir a Lv 1500 -> Bartilo + Trevor + Don Swan + rip_indra -> Sea 3
 --    - Sea 3: Subir hasta Lv 2800
 --====================================================================
+--====================================================================
+-- ESTILOS DE COMBATE (Sea 1, 2 y 3): comprarlos y subirlos a maestria 450
+-- Lista y posiciones de los maestros tomadas de la config de Banana.
+-- Compra: vuela (tween) hasta el NPC y llama al remote. Sin tp (solo portales del juego).
+--====================================================================
+local MELEE_TARGET = 450
+local MELEE_BUY_COOLDOWN = 600   -- segundos entre intentos de compra del mismo estilo
+local MELEES = {
+    -- Sea 1
+    { name = "Black Leg",       sea = 1, npc = Vector3.new(-1147.284, 4.752, 3816.326),   buy = { { "BuyBlackLeg" } },      beli = 150000 },
+    { name = "Electro",         sea = 1, npc = Vector3.new(-4842.112, 717.670, -2623.149), buy = { { "BuyElectro" } },       beli = 500000 },
+    { name = "Fishman Karate",  sea = 1, npc = Vector3.new(61122.652, 18.497, 1568.351),  buy = { { "BuyFishmanKarate" } }, beli = 750000, fishman = true },
+    -- Sea 2
+    { name = "Dragon Claw",     alt = { "Dragon Breath" }, sea = 2, npc = Vector3.new(699.029, 185.661, 654.895),
+      buy = { { "BlackbeardReward", "DragonClaw", "1" }, { "BlackbeardReward", "DragonClaw", "2" } }, frags = 1500 },
+    { name = "Superhuman",      sea = 2, npc = Vector3.new(1377.125, 246.542, -5189.951),  buy = { { "BuySuperhuman" } },    beli = 3000000,
+      pre = { { "Black Leg", 300 }, { "Electro", 300 }, { "Fishman Karate", 300 } } },
+    { name = "Sharkman Karate", sea = 2, npc = Vector3.new(-2599.622, 238.198, -10315.998), buy = { { "BuySharkmanKarate" } }, beli = 2500000, frags = 5000,
+      pre = { { "Fishman Karate", 400 } } },
+    { name = "Death Step",      sea = 2, npc = Vector3.new(6356.472, 296.100, -6762.771),  buy = { { "BuyDeathStep" } },     beli = 2500000, frags = 5000,
+      pre = { { "Black Leg", 400 } } },
+    -- Sea 3
+    { name = "Electric Claw",   sea = 3, npc = Vector3.new(-10368.514, 331.788, -10134.120), buy = { { "BuyElectricClaw" } }, beli = 3000000, frags = 5000,
+      pre = { { "Electro", 400 } } },
+    { name = "Dragon Talon",    sea = 3, npc = Vector3.new(-9515.372, 142.130, 5535.089),  buy = { { "BuyDragonTalon" } },   beli = 3000000, frags = 5000,
+      pre = { { "Dragon Claw", 400 } } },
+    { name = "Godhuman",        sea = 3, npc = Vector3.new(-12463.870, 374.910, -7523.770), buy = { { "BuyGodhuman" } },     beli = 5000000, frags = 5000,
+      pre = { { "Superhuman", 400 }, { "Death Step", 400 }, { "Sharkman Karate", 400 }, { "Electric Claw", 400 }, { "Dragon Talon", 400 } } },
+    { name = "Sanguine Art",    sea = 3, npc = Vector3.new(-16548.800, 12.000, 412.300),   buy = { { "BuySanguineArt" } },   beli = 5000000, frags = 5000,
+      pre = { { "Black Leg", 400 }, { "Electro", 400 }, { "Fishman Karate", 400 }, { "Dragon Claw", 400 } } },
+}
+-- Nombre real del NPC que vende cada estilo (hay que ir con el, si no la compra falla)
+local MELEE_NPC = {
+    ["Black Leg"] = "Dark Step Teacher",   ["Electro"] = "Mad Scientist",
+    ["Fishman Karate"] = "Water Kung-fu Teacher", ["Dragon Claw"] = "Sabi",
+    ["Superhuman"] = "Martial Arts Master", ["Sharkman Karate"] = "Sharkman Teacher",
+    ["Death Step"] = "Phoeyu, the Reformed", ["Electric Claw"] = "Previous Hero",
+    ["Dragon Talon"] = "Uzoth", ["Godhuman"] = "Ancient Monk", ["Sanguine Art"] = "Shafi",
+}
+local MeleeByName = {}
+for _, m in ipairs(MELEES) do MeleeByName[m.name] = m end
+local MeleeBuyNext = {}
+
+local function FindMeleeTool(m)
+    local names = { m.name }
+    if m.alt then for _, a in ipairs(m.alt) do table.insert(names, a) end end
+    local char = LocalPlayer.Character
+    for _, n in ipairs(names) do
+        local t = (char and char:FindFirstChild(n)) or LocalPlayer.Backpack:FindFirstChild(n)
+        if t and t:IsA("Tool") then return t end
+    end
+    return nil
+end
+
+local function MeleeLevel(tool)
+    local ok, v = pcall(function() return tool.Level.Value end)
+    return ok and tonumber(v) or 0
+end
+
+-- Siguiente estilo (que ya tenemos) con maestria < MELEE_TARGET; nil si todos estan listos
+local trainCache, trainAt = nil, 0
+local function GetMeleeStyle()
+    if tick() - trainAt > 3 then
+        trainAt = tick()
+        trainCache = nil
+        for _, m in ipairs(MELEES) do
+            local t = FindMeleeTool(m)
+            if t and MeleeLevel(t) < MELEE_TARGET then
+                trainCache = t.Name
+                break
+            end
+        end
+    end
+    if trainCache then return trainCache end
+    return (Second_Sea and HasTool("Dragon Breath")) and "Dragon Breath" or "Combat"
+end
+
+local function MeleePrereqsOk(m)
+    if not m.pre then return true end
+    for _, req in ipairs(m.pre) do
+        local def = MeleeByName[req[1]]
+        local t = def and FindMeleeTool(def)
+        if not t or MeleeLevel(t) < req[2] then return false end
+    end
+    return true
+end
+
+local function GoBuyMelee(m)
+    local char = LocalPlayer.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    if not hrp then return end
+    StopTween()
+    SetStatus("Comprando estilo: " .. m.name)
+
+    -- Cielo superior (Sea 1): bajar por la puerta antes de ir a cualquier lado
+    if First_Sea and hrp.Position.Y >= SKY_HIGH_MIN_Y then
+        SkyPortal(SKY_LOW, "bajar para comprar " .. m.name)
+        hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+        if not hrp or hrp.Position.Y >= SKY_HIGH_MIN_Y then return end
+    end
+
+    -- Fishman Island: portal del juego (ida y vuelta), igual que para los mobs de Fishman
+    local fishDest = Vector3.new(61163.85, 11.68, 1819.78)
+    local fishOut  = Vector3.new(3864.69, 6.74, -1926.21)
+    local function UsePortal(dest)
+        getgenv().LastPortalTry = tick()
+        local ok, res = pcall(function() return CommF_:InvokeServer("requestEntrance", dest) end)
+        TPLog("PORTAL Melee | " .. m.name .. " | ok=" .. tostring(ok) .. " res=" .. tostring(res))
+        task.wait(0.5)
+        local h = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+        local target = (typeof(res) == "Vector3") and res or dest
+        if h and (h.Position - target).Magnitude > 300 then
+            h.CFrame = CFrame.new(target + Vector3.new(0, 20, 0))
+        end
+        task.wait(1)
+    end
+    local inFishman = hrp.Position.X > 50000
+    if m.fishman and not inFishman then UsePortal(fishDest) end
+
+    hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+    if not hrp then return end
+    -- Buscar al NPC real que vende el estilo
+    local npcName = MELEE_NPC[m.name]
+    local function FindNpcPart()
+        local myHrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+        local best, bestD = nil, math.huge
+        for _, folder in ipairs({ Workspace:FindFirstChild("NPCs"), ReplicatedStorage:FindFirstChild("NPCs") }) do
+            if folder then
+                for _, n in ipairs(folder:GetChildren()) do
+                    if n.Name == npcName then
+                        local part = n:FindFirstChild("HumanoidRootPart") or n.PrimaryPart or n:FindFirstChildWhichIsA("BasePart")
+                        if part then
+                            local d = myHrp and (part.Position - myHrp.Position).Magnitude or 0
+                            if d < bestD then best, bestD = part, d end
+                        end
+                    end
+                end
+            end
+        end
+        return best
+    end
+
+    -- Volar a la zona del NPC (para que cargue) y luego pegarse a el; comprar solo si estamos cerca
+    TweenTo(CFrame.new(m.npc + Vector3.new(0, 3, 4)))
+    local bought = false
+    for _ = 1, 8 do
+        if not IsActive() then return end
+        local part = FindNpcPart()
+        local h = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+        if part and h then
+            if (h.Position - part.Position).Magnitude > 8 then
+                TweenTo(part.CFrame * CFrame.new(0, 4, 4))
+                h = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+            end
+            if h and (h.Position - part.Position).Magnitude <= 10 then
+                for _, args in ipairs(m.buy) do
+                    local ok, res = pcall(function() return CommF_:InvokeServer(unpack(args)) end)
+                    TPLog("MELEE | " .. m.name .. " | " .. tostring(args[1]) .. " ok=" .. tostring(ok) .. " res=" .. tostring(res))
+                    task.wait(0.3)
+                end
+                bought = true
+                break
+            end
+        end
+        task.wait(0.5)
+    end
+    if not bought then
+        TPLog("MELEE | " .. m.name .. " | no se encontro/alcanzo al NPC '" .. tostring(npcName) .. "'; no se compra")
+    end
+
+    if m.fishman then UsePortal(fishOut) end
+    getgenv().LastMeleeBuy = m.name .. " -> " .. tostring(FindMeleeTool(m) ~= nil)
+end
+
+-- Revisa (cada 20 s) si falta algun estilo del Sea actual que ya se pueda comprar
+local function MaybeBuyMelees()
+    if tick() < (getgenv().NextMeleeCheck or 0) then return false end
+    getgenv().NextMeleeCheck = tick() + 20
+    local sea = First_Sea and 1 or (Second_Sea and 2 or 3)
+    local data = LocalPlayer:FindFirstChild("Data")
+    local beli = data and data:FindFirstChild("Beli") and tonumber(data.Beli.Value) or 0
+    local frags = data and data:FindFirstChild("Fragments") and tonumber(data.Fragments.Value) or 0
+    for _, m in ipairs(MELEES) do
+        if m.sea == sea and not FindMeleeTool(m)
+           and tick() >= (MeleeBuyNext[m.name] or 0)
+           and beli >= (m.beli or 0) and frags >= (m.frags or 0)
+           and MeleePrereqsOk(m) then
+            MeleeBuyNext[m.name] = tick() + MELEE_BUY_COOLDOWN
+            GoBuyMelee(m)
+            return true
+        end
+    end
+    return false
+end
+
 local FruitTries = setmetatable({}, { __mode = "k" })
 local MAX_FRUIT_DIST = 12000  -- ~66 s de vuelo; mas lejos se ignora
 
@@ -1809,7 +2009,7 @@ local function KillTargetMob(mob, requireQuestMon)
             nextFruitCheck = tick() + 0.5
             if FruitAvailable() then break end
         end
-        local desiredStyle = (Second_Sea and HasTool("Dragon Breath")) and "Dragon Breath" or "Combat"
+        local desiredStyle = GetMeleeStyle()
         EquipWeapon(desiredStyle)
         local curHrp = LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
         if curHrp then
@@ -2239,6 +2439,7 @@ task.spawn(function()
         local ok, err = pcall(function()
             DetectSea()
             if CollectSpawnedFruit() then return end
+            if MaybeBuyMelees() then return end
             local lv    = LocalPlayer.Data.Level.Value
             local frags = LocalPlayer.Data.Fragments.Value
 
