@@ -1305,29 +1305,55 @@ local function GetQuestInfo(questName, tier)
 end
 
 -- Posicion del NPC de la mision segun el juego (GuideModule.Data.NPCList, igual que Quantum)
-local function GetQuestNPCCFrame(questName)
+local function GetQuestNPCCFrame(questName, hintCF)
     local ok, cf = pcall(function()
         local mod = ReplicatedStorage:FindFirstChild("GuideModule")
         local GM = mod and require(mod)
         local list = GM and GM.Data and GM.Data.NPCList
         if type(list) ~= "table" then return nil end
+        -- Puede haber VARIOS NPC con el mismo InternalQuestName (ej. cielo bajo y cielo alto):
+        -- se juntan todos y se elige el mas cercano a la posicion esperada (hintCF).
+        local cands = {}
         for k, v in pairs(list) do
             if type(v) == "table" and v.InternalQuestName
                and string.lower(tostring(v.InternalQuestName)) == string.lower(questName) then
+                local c
                 if typeof(k) == "Instance" then
-                    if k:IsA("BasePart") then return k.CFrame end
-                    if k:IsA("Model") then return k:GetPivot() end
+                    if k:IsA("BasePart") then c = k.CFrame
+                    elseif k:IsA("Model") then c = k:GetPivot() end
                 elseif typeof(k) == "CFrame" then
-                    return k
+                    c = k
                 elseif typeof(k) == "Vector3" then
-                    return CFrame.new(k)
+                    c = CFrame.new(k)
                 end
-                local p = v.CFrame or v.Position
-                if typeof(p) == "CFrame" then return p end
-                if typeof(p) == "Vector3" then return CFrame.new(p) end
+                if not c then
+                    local p = v.CFrame or v.Position
+                    if typeof(p) == "CFrame" then c = p
+                    elseif typeof(p) == "Vector3" then c = CFrame.new(p) end
+                end
+                if c then table.insert(cands, c) end
             end
         end
-        return nil
+        if #cands == 0 then return nil end
+        if not hintCF then return cands[1] end
+
+        local best, bestD = nil, math.huge
+        for _, c in ipairs(cands) do
+            local d = (c.Position - hintCF.Position).Magnitude
+            if d < bestD then best, bestD = c, d end
+        end
+        -- Si el NPC del juego esta a otra altura (>300 studs) que el NPC esperado, es el del otro
+        -- piso (ej. NPC de abajo dando misiones de arriba): se descarta y se usan las coordenadas guardadas.
+        if best and math.abs(best.Position.Y - hintCF.Position.Y) > 300 then
+            local key = tostring(questName) .. tostring(math.floor(best.Position.Y))
+            if getgenv().LastNPCReject ~= key then
+                getgenv().LastNPCReject = key
+                TPLog(string.format("QUESTNPC rechazado %s | juego=%s | esperado=%s | candidatos=%d",
+                    tostring(questName), V3(best.Position), V3(hintCF.Position), #cands))
+            end
+            return nil
+        end
+        return best
     end)
     return ok and cf or nil
 end
@@ -1385,35 +1411,90 @@ local function SkyPortal(dest, label)
     return false
 end
 
--- Nubes de Workspace.Map.Sky ordenadas por cercania al punto de entrada
-local function GetClouds(tried)
+-- Puntos exactos donde pararse para romper las nubes (capturados con save_pos.lua)
+local CLOUD_SPOTS = {
+    Vector3.new(-4178.24, 1092.53, -380.12),
+    Vector3.new(-4191.88, 1092.53, -364.10),
+    Vector3.new(-4187.53, 1092.53, -372.11),
+    Vector3.new(-4202.27, 1092.53, -380.09),
+    Vector3.new(-4214.35, 1092.53, -387.00),
+    Vector3.new(-4214.73, 1092.53, -387.22),
+}
+local CLOUD_SPOT_RADIUS = 40   -- nubes a menos de X studs de cada punto se rompen desde ese punto
+local CLOUD_MAX_CLICKS  = 20   -- clics maximos por nube en cada visita
+
+-- Nubes de Workspace.Map.Sky cercanas a un punto, de la mas cercana a la mas lejana
+local function GetCloudsNear(pos, done)
     local list = {}
     local map = Workspace:FindFirstChild("Map")
     local sky = map and map:FindFirstChild("Sky")
     if not sky then return list end
     for _, v in ipairs(sky:GetDescendants()) do
-        if v:IsA("BasePart") and v.Name == "cloud" and not tried[v] then
+        if v:IsA("BasePart") and string.lower(v.Name) == "cloud" and not done[v]
+           and (v.Position - pos).Magnitude <= CLOUD_SPOT_RADIUS then
             table.insert(list, v)
         end
     end
     table.sort(list, function(a, b)
-        return (a.Position - SKY_LOW).Magnitude < (b.Position - SKY_LOW).Magnitude
+        return (a.Position - pos).Magnitude < (b.Position - pos).Magnitude
     end)
     return list
 end
 
--- Mismo remote que el spy: RegisterAttack(delay, combo 1-4) + RegisterHit(nube)
-local function HitCloud(cloud, combo)
-    local net = ReplicatedStorage:FindFirstChild("Modules") and ReplicatedStorage.Modules:FindFirstChild("Net")
-    local regAttack = net and net:FindFirstChild("RE/RegisterAttack")
-    local regHit    = net and net:FindFirstChild("RE/RegisterHit")
-    if not regAttack or not regHit then return end
-    regAttack:FireServer(combo == 4 and 1 or 0.5, combo)
-    regHit:FireServer(cloud)
+local function CloudSnapshot(c) return { tr = c.Transparency, cc = c.CanCollide } end
+local function CloudBroken(c, snap)
+    if not c.Parent or not c:IsDescendantOf(Workspace) then return true end
+    if c.Transparency - snap.tr >= 0.3 then return true end
+    if snap.cc and not c.CanCollide then return true end
+    return false
+end
+
+-- Golpe "real": el cliente del juego es quien dispara RegisterAttack/RegisterHit.
+-- Miramos a la nube, apuntamos la camara y mandamos un clic izquierdo de verdad.
+local VirtualInputManager = game:GetService("VirtualInputManager")
+local CLOUD_STAND_DIST = 5       -- studs de distancia horizontal a la nube al golpear
+local CLOUD_USE_REMOTE = false   -- true = ademas dispara el remote a mano (ya vimos que solo no funciona)
+
+local function ClickCloud(cloud, combo)
+    local char = LocalPlayer.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    local cam = Workspace.CurrentCamera
+    if not hrp or not cam or not cloud.Parent then return end
+
+    -- Mirar hacia la nube (solo rotacion, sin moverse)
+    local flat = Vector3.new(cloud.Position.X, hrp.Position.Y, cloud.Position.Z)
+    if (flat - hrp.Position).Magnitude > 0.5 then
+        hrp.CFrame = CFrame.lookAt(hrp.Position, flat)
+    end
+    -- Camara apuntando a la nube
+    cam.CameraType = Enum.CameraType.Scriptable
+    cam.CFrame = CFrame.lookAt(hrp.Position + Vector3.new(0, 4, 0) - hrp.CFrame.LookVector * 10, cloud.Position)
+
+    local v, onScreen = cam:WorldToViewportPoint(cloud.Position)
+    local x = onScreen and v.X or cam.ViewportSize.X / 2
+    local y = onScreen and v.Y or cam.ViewportSize.Y / 2
+
     pcall(function()
-        local tool = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Tool")
+        VirtualInputManager:SendMouseButtonEvent(x, y, 0, true, game, 0)
+        task.wait(0.05)
+        VirtualInputManager:SendMouseButtonEvent(x, y, 0, false, game, 0)
+    end)
+    pcall(function()
+        local tool = char:FindFirstChildOfClass("Tool")
         if tool then tool:Activate() end
     end)
+
+    if CLOUD_USE_REMOTE then
+        pcall(function()
+            local net = ReplicatedStorage.Modules.Net
+            net["RE/RegisterAttack"]:FireServer(combo == 4 and 1 or 0.5, combo)
+            net["RE/RegisterHit"]:FireServer(cloud)
+        end)
+    end
+end
+
+local function RestoreCamera()
+    pcall(function() Workspace.CurrentCamera.CameraType = Enum.CameraType.Custom end)
 end
 
 local function GoUpperSky()
@@ -1423,40 +1504,54 @@ local function GoUpperSky()
     -- Quiza el portal de abajo funciona desde el suelo y nos deja junto a las nubes
     SkyPortal(SKY_LOW, "ir a zona de nubes")
 
-    local tried = {}
-    while IsActive() and tick() - t0 < 120 do
-        local clouds = GetClouds(tried)
-        local cloud = clouds[1]
-        if not cloud then break end
-        SetStatus("Rompiendo nubes para subir...")
-        TPLog("CLOUD | objetivo " .. V3(cloud.Position) .. " | nubes restantes=" .. #clouds)
-        TweenTo(CFrame.new(cloud.Position + Vector3.new(0, 8, 0)))
-
-        local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-        local bv
-        if hrp then
-            bv = hrp:FindFirstChild("BodyClip") or Instance.new("BodyVelocity")
-            bv.Name = "BodyClip"
-            bv.MaxForce = Vector3.new(1e9, 1e9, 1e9)
-            bv.Velocity = Vector3.zero
-            bv.Parent = hrp
-        end
-        EquipWeapon("Combat")
-        local combo = 0
-        local success = false
-        for i = 1, 24 do   -- ~10 s por nube (0.4 s por golpe)
-            if not IsActive() or not cloud.Parent then break end
-            combo = combo % 4 + 1
-            HitCloud(cloud, combo)
-            task.wait(ATTACK_INTERVAL)
-            if i % 6 == 0 and SkyPortal(SKY_HIGH, "reintento tras golpes (nube " .. i .. ")") then
-                success = true
-                break
+    local done = {}
+    for round = 1, 4 do
+        for si, spotPos in ipairs(CLOUD_SPOTS) do
+            if not IsActive() or tick() - t0 > 180 then
+                TPLog("CLOUD | tiempo agotado o script reiniciado")
+                return false
             end
+            SetStatus(string.format("Nubes: punto %d/%d (vuelta %d)", si, #CLOUD_SPOTS, round))
+            TweenTo(CFrame.new(spotPos))
+
+            -- Quedarse quieto en el punto
+            local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+            local bv
+            if hrp then
+                bv = hrp:FindFirstChild("BodyClip") or Instance.new("BodyVelocity")
+                bv.Name = "BodyClip"
+                bv.MaxForce = Vector3.new(1e9, 1e9, 1e9)
+                bv.Velocity = Vector3.zero
+                bv.Parent = hrp
+            end
+            EquipWeapon("Combat")
+
+            local clouds = GetCloudsNear(spotPos, done)
+            TPLog(string.format("CLOUD | punto %d %s | nubes en radio=%d", si, V3(spotPos), #clouds))
+            local success = false
+            for _, cloud in ipairs(clouds) do
+                local snap = CloudSnapshot(cloud)
+                for i = 1, CLOUD_MAX_CLICKS do
+                    if not IsActive() then break end
+                    if CloudBroken(cloud, snap) then
+                        done[cloud] = true
+                        TPLog("CLOUD | rota tras " .. (i - 1) .. " clics")
+                        break
+                    end
+                    ClickCloud(cloud, i % 4 + 1)
+                    task.wait(ATTACK_INTERVAL)
+                    if i % 6 == 0 and SkyPortal(SKY_HIGH, "reintento (punto " .. si .. ")") then
+                        success = true
+                        break
+                    end
+                end
+                if success then break end
+            end
+            RestoreCamera()
+            if bv and bv.Parent then bv:Destroy() end
+            if success then return true end
+            if SkyPortal(SKY_HIGH, "tras punto " .. si) then return true end
         end
-        if bv and bv.Parent then bv:Destroy() end
-        if success then return true end
-        tried[cloud] = true
     end
     TPLog("CLOUD | no se logro subir en " .. string.format("%.0f", tick() - t0) .. "s")
     return false
@@ -1551,7 +1646,7 @@ function CheckLevel()
     if not e then return end
 
     -- NPC de la mision: lo que diga el juego; respaldo = coordenadas guardadas
-    local cq = GetQuestNPCCFrame(e.quest) or e.cq
+    local cq = GetQuestNPCCFrame(e.quest, e.cq) or e.cq
     -- Mob: en Sea 1 (rework) manda el spawn real; en el resto, el dato guardado y si falta, el spawn real
     local cm = e.cm
     if First_Sea or not cm then
