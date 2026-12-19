@@ -2236,6 +2236,29 @@ local function KillTargetMob(mob, requireQuestMon)
             QuantumBringEnemies(mob, anchorCF)
         end
         QuantumFastAttack(mob)
+
+        -- Si el objetivo actual murio y la mision sigue activa, seguir con el mob mas cercano/bajo de vida al lado
+        if (not mob.Parent or mob.Humanoid.Health <= 0) and requireQuestMon and HasQuestActive(requireQuestMon) then
+            local nextMob, bestScore = nil, math.huge
+            for _, cand in ipairs(Workspace.Enemies:GetChildren()) do
+                if IsTargetMobName(cand.Name, Ms) and cand:FindFirstChild("Humanoid") and cand.Humanoid.Health > 0
+                   and cand:FindFirstChild("HumanoidRootPart") then
+                    local d = (cand.HumanoidRootPart.Position - anchorCF.Position).Magnitude
+                    if d <= 75 then
+                        -- Priorizar distancia corta y enemigos con poca vida para no dejar ninguno a un toque
+                        local score = d + (cand.Humanoid.Health / math.max(cand.Humanoid.MaxHealth, 1)) * 20
+                        if score < bestScore then
+                            bestScore, nextMob = score, cand
+                        end
+                    end
+                end
+            end
+            if nextMob then
+                mob = nextMob
+                lastHp = mob.Humanoid.Health
+                lastProgressTick = tick()
+            end
+        end
     end
 
     if bv and bv.Parent then
@@ -2243,55 +2266,117 @@ local function KillTargetMob(mob, requireQuestMon)
     end
 end
 
--- Puzle Sea 1 -> Sea 2 (misma logica que Quantum):
--- Detective (llave) -> puerta de hielo -> Ice Admiral -> viajar
+-- Puzle Sea 1 -> Sea 2 (paso a paso):
+--   Paso 1/4: Salir de Fishman / cielo si hace falta y hablar con Military Detective (Key)
+--   Paso 2/4: Ir a Frozen Village (Ice Door) con la llave equipada y abrir la puerta
+--   Paso 3/4: Derrotar al Ice Admiral
+--   Paso 4/4: Viajar a Second Sea (TravelDressrosa)
 local function HandleSea1ToSea2()
-    SetStatus("Desbloqueando Sea 2 (Detective / Ice Admiral)...")
-    local progress = CommF_:InvokeServer("DressrosaQuestProgress")
-    if type(progress) == "table" and progress.KilledIceBoss then
-        SetStatus("Viajando a Sea 2...")
-        CommF_:InvokeServer("TravelDressrosa")
+    local char = LocalPlayer.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    if not hrp then return end
+
+    -- Asegurar que estamos en el mapa principal (no en Fishman ni Upper Skylands)
+    if hrp.Position.X > 50000 then
+        SetStatus("Sea 2 [0/4]: Saliendo de Fishman Island...")
+        local exitEntry = Vector3.new(61163.85, 11.68, 1819.78)
+        local exitDest  = Vector3.new(3864.69, 6.74, -1926.21)
+        if (hrp.Position - exitEntry).Magnitude > 80 then
+            TweenTo(CFrame.new(exitEntry + Vector3.new(0, 10, 0)))
+        end
+        pcall(function() CommF_:InvokeServer("requestEntrance", exitDest) end)
+        task.wait(1)
+        return
+    elseif hrp.Position.Y >= SKY_HIGH_MIN_Y then
+        SetStatus("Sea 2 [0/4]: Bajando de Upper Skylands...")
+        TweenTo(CFrame.new(SKY_LOW))
+        return
+    end
+
+    local okP, progress = pcall(function() return CommF_:InvokeServer("DressrosaQuestProgress") end)
+    if not okP or type(progress) ~= "table" then
+        SetStatus("Sea 2: esperando respuesta de DressrosaQuestProgress...")
+        task.wait(0.5)
+        return
+    end
+
+    -- Paso 4/4: Boss derrotado -> viajar a Sea 2
+    if progress.KilledIceBoss then
+        SetStatus("Sea 2 [4/4]: Viajando a Second Sea...")
+        TPLog("SEA2 | Paso 4/4: invocando TravelDressrosa")
+        pcall(function() CommF_:InvokeServer("TravelDressrosa") end)
         task.wait(3)
         return
     end
 
     local iceMap = Workspace:FindFirstChild("Map") and Workspace.Map:FindFirstChild("Ice")
-    local door = iceMap and iceMap:FindFirstChild("Door")
+    local door   = iceMap and iceMap:FindFirstChild("Door")
+    local doorCF = (door and door.CFrame) or CFrame.new(1347.7, 37.4, -1325.1)
+    local keyUsed = progress.UsedKey == true or (door ~= nil and not door.CanCollide)
 
-    if door and door.CanCollide then
-        -- Puerta cerrada: conseguir la llave y abrirla
+    if not keyUsed then
         if not HasTool("Key") then
-            SetStatus("Yendo con el Detective por la llave...")
-            if LocalPlayer:DistanceFromCharacter(Vector3.new(4852, 6, 719)) < 5 then
-                CommF_:InvokeServer("DressrosaQuestProgress", "Detective")
-                task.wait(0.5)
-            else
-                TweenTo(CFrame.new(4852, 6, 719))
+            -- Paso 1/4: Conseguir la llave con Military Detective (Prision)
+            local detPos = Vector3.new(4852.28, 5.65, 718.53)
+            local npc = (Workspace:FindFirstChild("NPCs") and Workspace.NPCs:FindFirstChild("Military Detective"))
+                     or (ReplicatedStorage:FindFirstChild("NPCs") and ReplicatedStorage.NPCs:FindFirstChild("Military Detective"))
+            local detCF = (npc and npc:FindFirstChild("HumanoidRootPart") and npc.HumanoidRootPart.CFrame) or CFrame.new(detPos)
+            SetStatus("Sea 2 [1/4]: Yendo con Military Detective por la llave...")
+            if (hrp.Position - detCF.Position).Magnitude > 15 then
+                TweenTo(detCF * CFrame.new(0, 3, 4))
+                task.wait(0.2)
             end
+            SetStatus("Sea 2 [1/4]: Pidiendo llave al Detective...")
+            local okD, resD = pcall(function() return CommF_:InvokeServer("DressrosaQuestProgress", "Detective") end)
+            TPLog("SEA2 | Paso 1/4 Detective ok=" .. tostring(okD) .. " res=" .. tostring(resD) .. " hasKey=" .. tostring(HasTool("Key")))
+            task.wait(0.5)
         else
-            SetStatus("Abriendo la puerta de hielo con la llave...")
+            -- Paso 2/4: Ir a la puerta de hielo en Frozen Village y abrirla con la llave equipada
+            SetStatus("Sea 2 [2/4]: Yendo a la puerta de hielo con la llave...")
             EquipWeapon("Key")
-            if HasTool("Key") then
-                TweenTo(door.CFrame)
+            TweenTo(doorCF * CFrame.new(0, 2, 0))
+            task.wait(0.2)
+            EquipWeapon("Key")
+            local keyTool = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("Key")
+            if door and keyTool and firetouchinterest then
+                pcall(function()
+                    local h = LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+                    if h then
+                        firetouchinterest(h, door, 0)
+                        task.wait(0.1)
+                        firetouchinterest(h, door, 1)
+                    end
+                    if keyTool:FindFirstChild("Handle") then
+                        firetouchinterest(keyTool.Handle, door, 0)
+                        task.wait(0.1)
+                        firetouchinterest(keyTool.Handle, door, 1)
+                    end
+                end)
             end
+            TPLog("SEA2 | Paso 2/4 abriendo puerta | UsedKey=" .. tostring(progress.UsedKey))
+            task.wait(0.5)
         end
+        return
+    end
+
+    -- Paso 3/4: Puerta abierta -> ir a Ice Island y derrotar al Ice Admiral
+    local boss = nil
+    for _, mob in ipairs(Workspace.Enemies:GetChildren()) do
+        if string.find(mob.Name, "Ice Admiral", 1, true)
+           and mob:FindFirstChild("Humanoid") and mob.Humanoid.Health > 0 then
+            boss = mob
+            break
+        end
+    end
+    if boss then
+        SetStatus("Sea 2 [3/4]: Derrotando a Ice Admiral...")
+        KillTargetMob(boss)
     else
-        -- Puerta abierta: matar al Ice Admiral
-        local boss = nil
-        for _, mob in ipairs(Workspace.Enemies:GetChildren()) do
-            if string.find(mob.Name, "Ice Admiral", 1, true)
-               and mob:FindFirstChild("Humanoid") and mob.Humanoid.Health > 0 then
-                boss = mob
-                break
-            end
+        SetStatus("Sea 2 [3/4]: Esperando a Ice Admiral en Frozen Village...")
+        if (hrp.Position - doorCF.Position).Magnitude > 60 then
+            TweenTo(doorCF * CFrame.new(0, 20, 0))
         end
-        if boss then
-            SetStatus("Matando al Ice Admiral...")
-            KillTargetMob(boss)
-        else
-            SetStatus("Esperando al Ice Admiral...")
-            TweenTo(door and door.CFrame or CFrame.new(1347.7, 37.4, -1325.1))
-        end
+        task.wait(0.5)
     end
 end
 
@@ -2306,35 +2391,48 @@ local function CheckInRaid()
     return false
 end
 
-local function GetLastRaidIsland()
+local function GetRaidIslands()
     local locs = Workspace:FindFirstChild("_WorldOrigin") and Workspace._WorldOrigin:FindFirstChild("Locations")
-    if not locs then return nil end
-    local maxIdx, best = 0, nil
+    if not locs then return {} end
+    local list = {}
     for _, loc in ipairs(locs:GetChildren()) do
-        if string.find(loc.Name, "Island ") and LocalPlayer:DistanceFromCharacter(loc.Position) < 3000 then
-            local idx = tonumber((loc.Name:gsub("Island ", ""))) or 0
-            if idx > maxIdx then
-                maxIdx, best = idx, loc
+        if string.find(loc.Name, "Island ") and LocalPlayer:DistanceFromCharacter(loc.Position) < 3500 then
+            local idx = tonumber((loc.Name:gsub("Island ", "")))
+            if idx then
+                table.insert(list, { idx = idx, loc = loc })
+            end
+        end
+    end
+    table.sort(list, function(a, b) return a.idx < b.idx end)
+    return list
+end
+
+local function GetLastRaidIsland()
+    local list = GetRaidIslands()
+    if #list == 0 then return nil end
+    return list[#list].loc
+end
+
+local function GetNearestRaidMob(centerPos, maxDist)
+    local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+    if not hrp then return nil end
+    local refPos = centerPos or hrp.Position
+    local limit  = maxDist or 3500
+    local best, bestDist = nil, math.huge
+    for _, mob in ipairs(Workspace.Enemies:GetChildren()) do
+        if mob:FindFirstChild("Humanoid") and mob.Humanoid.Health > 0 and mob:FindFirstChild("HumanoidRootPart") then
+            local dCenter = (mob.HumanoidRootPart.Position - refPos).Magnitude
+            local dPlayer = (mob.HumanoidRootPart.Position - hrp.Position).Magnitude
+            if dCenter <= limit and dPlayer < bestDist then
+                bestDist, best = dPlayer, mob
             end
         end
     end
     return best
 end
 
-local function GetNearestRaidMob()
-    local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-    if not hrp then return nil end
-    local best, bestDist = nil, math.huge
-    for _, mob in ipairs(Workspace.Enemies:GetChildren()) do
-        if mob:FindFirstChild("Humanoid") and mob.Humanoid.Health > 0 and mob:FindFirstChild("HumanoidRootPart") then
-            local d = (mob.HumanoidRootPart.Position - hrp.Position).Magnitude
-            if d < bestDist then
-                bestDist, best = d, mob
-            end
-        end
-    end
-    return best
-end
+local RaidClearedIslands = {}
+local RaidActiveBefore   = false
 
 local function DoRaidStep()
     local raidBtn = nil
@@ -2346,15 +2444,47 @@ local function DoRaidStep()
         timerVisible = LocalPlayer.PlayerGui.Main.TopHUDList.RaidTimer.Visible
     end)
 
-    if timerVisible or CheckInRaid() then
-        SetStatus("Haciendo Flame Raid (Frags: " .. tostring(LocalPlayer.Data.Fragments.Value) .. "/1500)")
-        local mob = GetNearestRaidMob()
+    local inRaid = timerVisible or CheckInRaid()
+    if inRaid and not RaidActiveBefore then
+        RaidActiveBefore = true
+        RaidClearedIslands = {}
+    elseif not inRaid and RaidActiveBefore then
+        RaidActiveBefore = false
+        RaidClearedIslands = {}
+    end
+
+    if inRaid then
+        local islands = GetRaidIslands()
+        -- Buscar la primera isla en orden (1 -> 2 -> 3 -> 4 -> 5) que no este limpia
+        local targetEntry = nil
+        for _, entry in ipairs(islands) do
+            if not RaidClearedIslands[entry.idx] then
+                targetEntry = entry
+                break
+            end
+        end
+        if not targetEntry and #islands > 0 then
+            targetEntry = islands[#islands]
+        end
+
+        local islandIdx = targetEntry and targetEntry.idx or 0
+        SetStatus(string.format("Flame Raid [Isla %d/5] (Frags: %s/1500)", islandIdx, tostring(LocalPlayer.Data.Fragments.Value)))
+
+        -- Primero atacar mobs cerca de la isla actual para nunca saltarse una fase (ej. Island 4)
+        local mob = targetEntry and GetNearestRaidMob(targetEntry.loc.Position, 650) or nil
+        if not mob then
+            mob = GetNearestRaidMob(nil, 3500)
+        end
+
         if mob then
             KillTargetMob(mob)
-        else
-            local isl = GetLastRaidIsland()
-            if isl then
-                TweenTo(isl.CFrame * CFrame.new(0, 60, 0))
+        elseif targetEntry then
+            local islCF = targetEntry.loc.CFrame * CFrame.new(0, 60, 0)
+            TweenTo(islCF)
+            task.wait(0.8)
+            -- Si tras llegar y esperar no hay enemigos cerca, marcar isla como despejada y pasar a la siguiente
+            if not GetNearestRaidMob(targetEntry.loc.Position, 650) and targetEntry.idx < 5 then
+                RaidClearedIslands[targetEntry.idx] = true
             end
         end
         return true
@@ -2555,10 +2685,19 @@ local function FarmCurrentQuest()
     SetStatus("Farmeando " .. tostring(Ms) .. " (" .. tostring(NameQuest) .. ")")
 
     local found = nil
+    local bestScore = math.huge
+    local myHrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
     for _, mob in ipairs(Workspace.Enemies:GetChildren()) do
-        if IsTargetMobName(mob.Name, Ms) and mob:FindFirstChild("Humanoid") and mob.Humanoid.Health > 0 then
-            found = mob
-            break
+        if IsTargetMobName(mob.Name, Ms) and mob:FindFirstChild("Humanoid") and mob.Humanoid.Health > 0
+           and mob:FindFirstChild("HumanoidRootPart") then
+            local d = myHrp and (mob.HumanoidRootPart.Position - myHrp.Position).Magnitude or 0
+            -- Priorizar el mas cercano; a distancia similar, rematar al que tenga menos vida
+            local hpRatio = mob.Humanoid.Health / math.max(mob.Humanoid.MaxHealth, 1)
+            local score = d + hpRatio * 20
+            if score < bestScore then
+                bestScore = score
+                found = mob
+            end
         end
     end
 
