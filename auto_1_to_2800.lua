@@ -49,7 +49,7 @@ local CommF_ = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("CommF_")
 local CommE_ = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("CommE")
 
 -- Configuracion interna automatica
-local TweenSpeed      = 180
+local TweenSpeed      = 240   -- studs/s de vuelo (antes 180). Si hay kick por velocidad, bajar a 200
 local PosY            = 16
 local BringRadius     = 150
 local FastAttackDelay = 0.25
@@ -334,6 +334,15 @@ task.spawn(function()
             add(col(C_DIM, "Ultima recogida: ") .. col(C_TXT, esc(getgenv().LastFruitPick)))
         end
         add(col(C_DIM, "Registro: ") .. col(C_TXT, esc(getgenv().FruitLogFile or "-")))
+        add("")
+
+        -- ESTILOS DE COMBATE
+        add(head("ESTILOS DE COMBATE"))
+        add(col(C_DIM, "Maestria: ") .. col(C_TXT, esc(getgenv().MeleeProgress or "-")))
+        add(col(C_DIM, "Compra: ") .. col(C_TXT, esc(getgenv().MeleeBuyInfo or "-")))
+        if getgenv().LastMeleeBuy then
+            add(col(C_DIM, "Ultimo intento: ") .. col(C_TXT, esc(getgenv().LastMeleeBuy)))
+        end
         add("")
 
         -- PERSONAJE
@@ -1823,13 +1832,16 @@ local function GetMeleeStyle()
     if tick() - trainAt > 3 then
         trainAt = tick()
         trainCache = nil
+        local prog = {}
         for _, m in ipairs(MELEES) do
             local t = FindMeleeTool(m)
-            if t and MeleeLevel(t) < MELEE_TARGET then
-                trainCache = t.Name
-                break
+            if t then
+                local lvl = MeleeLevel(t)
+                table.insert(prog, m.name .. " " .. lvl .. "/" .. MELEE_TARGET)
+                if not trainCache and lvl < MELEE_TARGET then trainCache = t.Name end
             end
         end
+        getgenv().MeleeProgress = (#prog > 0) and table.concat(prog, " | ") or "ninguno comprado aun"
     end
     if trainCache then return trainCache end
     return (Second_Sea and HasTool("Dragon Breath")) and "Dragon Breath" or "Combat"
@@ -1851,6 +1863,8 @@ local function GoBuyMelee(m)
     if not hrp then return end
     StopTween()
     SetStatus("Comprando estilo: " .. m.name)
+    TPLog("MELEE | yendo a comprar " .. m.name .. " | sea=" .. tostring(m.sea))
+    getgenv().LastMeleeBuy = m.name .. " -> en camino"
 
     -- Cielo superior (Sea 1): bajar por la puerta antes de ir a cualquier lado
     if First_Sea and hrp.Position.Y >= SKY_HIGH_MIN_Y then
@@ -2022,6 +2036,7 @@ local function KillTargetMob(mob, requireQuestMon)
     end
 
     local nextFruitCheck = 0
+    local nextEquip, nextBring = 0, 0
     while IsActive() and mob.Parent and mob.Humanoid.Health > 0
           and (not requireQuestMon or HasQuestActive(requireQuestMon))
           and LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("Humanoid")
@@ -2032,8 +2047,10 @@ local function KillTargetMob(mob, requireQuestMon)
             nextFruitCheck = tick() + 0.5
             if FruitAvailable() or NextBuyCandidate() then break end
         end
-        local desiredStyle = GetMeleeStyle()
-        EquipWeapon(desiredStyle)
+        if tick() >= nextEquip then
+            nextEquip = tick() + 0.5
+            EquipWeapon(GetMeleeStyle())
+        end
         local curHrp = LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
         if curHrp then
             -- Solo corregir si se desvio; suave (lerp) en vez de forzar el CFrame cada frame
@@ -2042,7 +2059,10 @@ local function KillTargetMob(mob, requireQuestMon)
             end
             curHrp.AssemblyLinearVelocity = Vector3.zero
         end
-        QuantumBringEnemies(mob, anchorCF)
+        if tick() >= nextBring then
+            nextBring = tick() + 0.1
+            QuantumBringEnemies(mob, anchorCF)
+        end
         QuantumFastAttack(mob)
     end
 
