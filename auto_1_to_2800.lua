@@ -58,92 +58,8 @@ local MAX_LEVEL       = 2800
 --====================================================================
 -- 0. FAST FLAGS Y OPTIMIZACION DE RENDIMIENTO
 --====================================================================
-local FAST_FLAGS = {
-    DFIntTaskSchedulerTargetFps = "60",
-    FFlagTaskSchedulerLimitTargetFpsTo2402 = "False",
-    DFIntRenderingThrottleDelayInMS = "1",
-    FFlagDebugGraphicsPreferD3D11 = "True",
-    DFFlagDebugRenderForceTechnologyVoxel = "True",
-    FFlagCommitToGraphicsQualityFix = "True",
-    FFlagFixGraphicsQuality = "True",
-    FIntRomarkStartWithGraphicQualityLevel = "1",
-    DFIntDebugFRMQualityLevelOverride = "1",
-    FIntRenderShadowIntensity = "0",
-    FFlagDisablePostFx = "True",
-    FFlagNewLightAttenuation = "True",
-    FFlagFastGPULightCulling3 = "True",
-    FIntRenderLocalLightUpdatesMax = "1",
-    FIntRenderLocalLightUpdatesMin = "1",
-    FFlagDebugSkyGray = "True",
-    FIntDebugForceMSAASamples = "1",
-    FFlagGlobalWindRendering = "False",
-    FFlagGlobalWindActivated = "False",
-    DFFlagTextureQualityOverrideEnabled = "True",
-    DFIntTextureQualityOverride = "1",
-    FIntDebugTextureManagerSkipMips = "4",
-    FFlagEnableTerrainOptimizations = "True",
-    FFlagEnableTerrainFoliageOptimizations = "True",
-    FIntTerrainArraySliceSize = "0",
-    FIntFRMMinGrassDistance = "0",
-    FIntFRMMaxGrassDistance = "0",
-    FIntRenderGrassDetailStrands = "0",
-    DFIntCSGLevelOfDetailSwitchingDistance = "0",
-    DFIntCSGLevelOfDetailSwitchingDistanceL12 = "0",
-    DFIntCSGLevelOfDetailSwitchingDistanceL23 = "0",
-    DFIntCSGLevelOfDetailSwitchingDistanceL34 = "0",
-    FFlagTweenOptimizations = "True",
-    FFlagEnableNewInput = "True",
-    FFlagUseParticlesV2 = "False",
-    FFlagUseDynamicSun = "False",
-    FFlagEnableLightAttachToPart = "False",
-    FFlagPreloadAllFonts = "False",
-    FFlagEnableNewHeapSnapshots = "False",
-    DFFlagDisableDPIScale = "True",
-    FFlagHandleAltEnterFullscreenManually = "False",
-    FFlagLuaAppSystemBar = "False",
-    FFlagAdServiceEnabled = "False",
-    DFIntS2PhysicsSenderRate = "250",
-    FFlagDebugDisableTelemetryEventIngest = "True",
-    FFlagDebugDisableTelemetryPoint = "True",
-    FFlagDebugDisableTelemetryEphemeralCounter = "True",
-    FFlagDebugDisableTelemetryEphemeralStat = "True",
-    FFlagDebugDisableTelemetryV2Counter = "True",
-    FFlagDebugDisableTelemetryV2Event = "True",
-    FFlagDebugDisableTelemetryV2Stat = "True",
-    DFFlagDisableFastLogTelemetry = "True",
-    DFFlagBrowserTrackerIdTelemetryEnabled = "False",
-    DFFlagEnableLightstepReporting2 = "False",
-    DFFlagBaseNetworkMetrics = "False",
-    FFlagDebugCrashReports = "False",
-    DFIntClientLightingTechnologyChangedTelemetryHundredthsPercent = "0",
-    DFIntLightstepHTTPTransportHundredthsPercent2 = "0",
-    DFStringTelemetryV2Url = "null",
-    DFStringTelegrafHTTPTransportUrl = "null",
-    DFStringAltTelegrafHTTPTransportUrl = "null",
-    DFStringRobloxAnalyticsURL = "null",
-    DFStringHttpPointsReporterUrl = "null",
-    DFStringAltHttpPointsReporterUrl = "null",
-    DFStringLightstepToken = "null",
-    DFStringLightstepHTTPTransportUrlHost = "null",
-    DFStringLightstepHTTPTransportUrlPath = "null",
-    DFStringCrashUploadToBacktraceBaseUrl = "null",
-    DFStringCrashUploadToBacktraceWindowsPlayerToken = "null",
-    DFStringCrashUploadToBacktraceMacPlayerToken = "null",
-    FStringCoreScriptBacktraceErrorUploadToken = "null"
-}
-
 task.spawn(function()
-    local setff = setfflag or setfastflag
-    if type(setff) == "function" then
-        for flag, val in pairs(FAST_FLAGS) do
-            local ok = pcall(setff, flag, val)
-            if not ok then
-                local shortFlag = flag:gsub("^D?F[A-Z][a-z]+", "")
-                pcall(setff, shortFlag, val)
-            end
-        end
-    end
-    -- Optimizacion adicional en tiempo de ejecucion
+    -- Optimizacion ligera en tiempo de ejecucion
     pcall(function()
         settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
     end)
@@ -574,7 +490,8 @@ local function HasQuestActive(nameMon)
         and qGui.Container:FindFirstChild("QuestTitle")
         and qGui.Container.QuestTitle:FindFirstChild("Title")
     local qTitle = (qTitleObj and qTitleObj.Text) or ""
-    return qGui ~= nil and qGui.Visible == true and string.find(qTitle, nameMon, 1, true) ~= nil
+    local function norm(s) return (tostring(s):lower():gsub("[%-%.]", "")) end
+    return qGui ~= nil and qGui.Visible == true and string.find(norm(qTitle), norm(nameMon), 1, true) ~= nil
 end
 
 local function QuantumBringEnemies(targetMob, anchorCF)
@@ -657,29 +574,25 @@ end
 -- 4. STATS, HAKI, MOVILIDAD Y AUTO GIRAR / ALMACENAR FRUTAS (QUANTUM)
 --====================================================================
 task.spawn(function()
-    while task.wait(0.12) do
+    while task.wait(0.3) do
         pcall(function()
             local data = LocalPlayer:FindFirstChild("Data")
-            if not data then return end
-            local pts = data.StatPoint.Value
+            if not data or not data.Points then return end
+            local pts = data.Points.Value
             if pts <= 0 then return end
 
-            -- Proporcion 2:1 -> 2 puntos a Melee (Ataque) por cada 1 punto a Defense (hasta max)
-            local meleeLv = data.Stats.Melee.Level.Value
-            local defLv   = data.Stats.Defense.Level.Value
-            local targetStat = "Melee"
-            if meleeLv < MAX_LEVEL then
-                if defLv < math.floor(meleeLv / 2) and defLv < MAX_LEVEL then
-                    targetStat = "Defense"
-                else
-                    targetStat = "Melee"
-                end
-            elseif defLv < MAX_LEVEL then
-                targetStat = "Defense"
-            else
-                targetStat = "Demon Fruit"
+            -- 2 puntos a Melee por cada 1 a Defense, segun los puntos que haya
+            local defPts = math.floor(pts / 3)
+            local melPts = defPts * 2
+            local rest   = pts - defPts * 3  -- sobran 0, 1 o 2
+            if rest > 0 then
+                local mel = data.Stats.Melee.Level.Value
+                local def = data.Stats.Defense.Level.Value
+                if def * 2 < mel then defPts += rest else melPts += rest end
             end
-            CommF_:InvokeServer("AddPoint", targetStat, 1)
+
+            if melPts > 0 then CommF_:InvokeServer("AddPoint", "Melee", melPts) end
+            if defPts > 0 then CommF_:InvokeServer("AddPoint", "Defense", defPts) end
         end)
     end
 end)
@@ -799,315 +712,299 @@ end)
 -- 5. TABLA DE MISIONES (LV 1 -> 2800)
 --====================================================================
 
-function CheckLevel()
-    local Lv = game.Players.LocalPlayer.Data.Level.Value
+-- Misiones: nombres/niveles de Quantum (Data.lua), coordenadas de Banana cuando existen.
+-- cq/cm = nil -> se buscan en vivo (EnemySpawns / Enemies).
+local QUEST_DATA = {
+    Sea1 = {
+        { upper = 9, mon = "Team", quest = "Team", qlv = 1, cq = nil, cm = nil },
+        { upper = 14, mon = "Monkey", quest = "JungleQuest", qlv = 1, cq = CFrame.new(-1598.08911, 35.5501175, 153.377838, 0, 0, 1, 0, 1, -0, -1, 0, 0), cm = CFrame.new(-1402.74609, 98.5633316, 90.6417007, 0.836947978, 0, 0.547282517, -0, 1, -0, -0.547282517, 0, 0.836947978) },
+        { upper = 29, mon = "Gorilla", quest = "JungleQuest", qlv = 2, cq = CFrame.new(-1598.08911, 35.5501175, 153.377838, 0, 0, 1, 0, 1, -0, -1, 0, 0), cm = CFrame.new(-1267.89001, 66.2034225, -531.818115, -0.813996196, -5.25169774e-08, -0.580869019, -5.58769671e-08, 1, -1.21082593e-08, 0.580869019, 2.26011476e-08, -0.813996196) },
+        { upper = 39, mon = "Pirate", quest = "BuggyQuest1", qlv = 1, cq = CFrame.new(-1141.07483, 4.10001802, 3831.5498, 0.965929627, -0, -0.258804798, 0, 1, -0, 0.258804798, 0, 0.965929627), cm = CFrame.new(-1311.44727, 4.77785587, 3878.10913, -0.266229719, 2.94305789e-08, -0.963909626, -1.10684184e-07, 1, 6.11032362e-08, 0.963909626, 1.22957047e-07, -0.266229719) },
+        { upper = 59, mon = "Brute", quest = "BuggyQuest1", qlv = 2, cq = CFrame.new(-1141.07483, 4.10001802, 3831.5498, 0.965929627, -0, -0.258804798, 0, 1, -0, 0.258804798, 0, 0.965929627), cm = CFrame.new(-1349.54773, 4.77724838, 4440.31836, 0.905865192, -0.000296127051, -0.423566043, -1.13833148e-05, 0.999999762, -0.000723473262, 0.423566163, 0.000660190824, 0.905864954) },
+        { upper = 74, mon = "Desert Bandit", quest = "DesertQuest", qlv = 1, cq = CFrame.new(894.488647, 5.14000702, 4392.43359, 0.819155693, -0, -0.573571265, 0, 1, -0, 0.573571265, 0, 0.819155693), cm = CFrame.new(1054.46924, 28.8281326, 4487.78516, 0.095742099, 9.99517002e-09, 0.995405734, 3.27853407e-08, 1, -1.31947298e-08, -0.995405734, 3.38979973e-08, 0.095742099) },
+        { upper = 89, mon = "Desert Officer", quest = "DesertQuest", qlv = 2, cq = CFrame.new(894.488647, 5.14000702, 4392.43359, 0.819155693, -0, -0.573571265, 0, 1, -0, 0.573571265, 0, 0.819155693), cm = CFrame.new(1539.19324, 1.63675952, 4372.31982, 0.367986321, -7.58386349e-08, -0.929831564, -1.96705994e-08, 1, -8.93464929e-08, 0.929831564, 5.11685769e-08, 0.367986321) },
+        { upper = 99, mon = "Snow Bandit", quest = "SnowQuest", qlv = 1, cq = CFrame.new(1389.74451, 86.6520844, -1298.90796, -0.342042685, 0, 0.939684391, 0, 1, 0, -0.939684391, 0, -0.342042685), cm = CFrame.new(1412.92346, 55.3503647, -1260.62036, -0.246266365, -0.0169920288, -0.969053388, 0.000432241941, 0.999844253, -0.0176417865, 0.969202161, -0.00476344163, -0.246220857) },
+        { upper = 119, mon = "Snowman", quest = "SnowQuest", qlv = 2, cq = CFrame.new(1389.74451, 86.6520844, -1298.90796, -0.342042685, 0, 0.939684391, 0, 1, 0, -0.939684391, 0, -0.342042685), cm = CFrame.new(1376.86401, 97.2779999, -1396.93115, -0.986755967, 7.71178321e-08, -0.162211925, 7.71531674e-08, 1, 6.08143536e-09, 0.162211925, -6.51427134e-09, -0.986755967) },
+        { upper = 149, mon = "Chief Petty Officer", quest = "MarineQuest2", qlv = 1, cq = CFrame.new(-5039.58643, 27.3500385, 4324.68018, 0, 0, -1, 0, 1, 0, 1, 0, 0), cm = CFrame.new(-4882.8623, 22.6520386, 4255.53516, 0.273695946, -5.40380647e-08, -0.96181643, 4.37720793e-08, 1, -4.37274998e-08, 0.96181643, -3.01326679e-08, 0.273695946) },
+        { upper = 174, mon = "Sky Bandit", quest = "SkyQuest", qlv = 1, cq = CFrame.new(-4839.53027, 716.368591, -2619.44165, 0.866007268, 0, 0.500031412, 0, 1, 0, -0.500031412, 0, 0.866007268), cm = CFrame.new(-4959.51367, 365.39267, -2974.56812, 0.964867651, 7.74418396e-08, 0.262737453, -6.95931988e-08, 1, -3.91783708e-08, -0.262737453, 1.95171506e-08, 0.964867651) },
+        { upper = 189, mon = "Dark Master", quest = "SkyQuest", qlv = 2, cq = CFrame.new(-4839.53027, 716.368591, -2619.44165, 0.866007268, 0, 0.500031412, 0, 1, 0, -0.500031412, 0, 0.866007268), cm = CFrame.new(-5079.98096, 376.477356, -2194.17139, 0.465965867, -3.69776352e-08, 0.884802461, 3.40249851e-09, 1, 4.00000886e-08, -0.884802461, -1.56281423e-08, 0.465965867) },
+        { upper = 209, mon = "Prisoner", quest = "PrisonerQuest", qlv = 1, cq = CFrame.new(5308.93115, 1.65517521, 475.120514), cm = CFrame.new(5098.97, -0.32, 474.24) },
+        { upper = 224, mon = "Dangerous Prisoner", quest = "PrisonerQuest", qlv = 2, cq = CFrame.new(5308.93115, 1.65517521, 475.120514), cm = CFrame.new(5654.56, 15.63, 866.30) },
+        { upper = 249, mon = "Ruthless Prisoner", quest = "ImpelQuest", qlv = 1, cq = CFrame.new(5192, 3, 686), cm = CFrame.new(5192, 3, 686) },
+        { upper = 274, mon = "Toga Warrior", quest = "ColosseumQuest", qlv = 1, cq = CFrame.new(-1576.11743, 7.38933945, -2983.30762, 0.576966345, 1.22114863e-09, 0.816767931, -3.58496594e-10, 1, -1.24185606e-09, -0.816767931, 4.2370063e-10, 0.576966345), cm = CFrame.new(-1779.97583, 44.6077499, -2736.35474, 0.984437346, 4.10396339e-08, 0.175734788, -3.62286876e-08, 1, -3.05844168e-08, -0.175734788, 2.3741821e-08, 0.984437346) },
+        { upper = 299, mon = "Gladiator", quest = "ColosseumQuest", qlv = 2, cq = CFrame.new(-1576.11743, 7.38933945, -2983.30762, 0.576966345, 1.22114863e-09, 0.816767931, -3.58496594e-10, 1, -1.24185606e-09, -0.816767931, 4.2370063e-10, 0.576966345), cm = CFrame.new(-1274.75903, 58.1895943, -3188.16309, 0.464524001, 6.21005611e-08, 0.885560572, -4.80449414e-09, 1, -6.76054768e-08, -0.885560572, 2.71497012e-08, 0.464524001) },
+        { upper = 324, mon = "Military Soldier", quest = "MagmaQuest", qlv = 1, cq = CFrame.new(-5316.55859, 12.2370615, 8517.2998, 0.588437557, -1.37880001e-08, -0.808542669, -2.10116209e-08, 1, -3.23446478e-08, 0.808542669, 3.60215964e-08, 0.588437557), cm = CFrame.new(-5363.01123, 41.5056877, 8548.47266, -0.578253984, -3.29503091e-10, 0.815856814, 9.11209668e-08, 1, 6.498761e-08, -0.815856814, 1.11920997e-07, -0.578253984) },
+        { upper = 374, mon = "Military Spy", quest = "MagmaQuest", qlv = 2, cq = CFrame.new(-5316.55859, 12.2370615, 8517.2998, 0.588437557, -1.37880001e-08, -0.808542669, -2.10116209e-08, 1, -3.23446478e-08, 0.808542669, 3.60215964e-08, 0.588437557), cm = CFrame.new(-5787.99023, 120.864456, 8762.25293, -0.188358366, -1.84706277e-08, 0.982100308, -1.23782129e-07, 1, -4.93306951e-09, -0.982100308, -1.22495649e-07, -0.188358366) },
+        { upper = 399, mon = "Fishman Warrior", quest = "FishmanQuest", qlv = 1, cq = CFrame.new(61122.5625, 18.4716396, 1568.16504, 0.893533468, 3.95251609e-09, 0.448996574, -2.34327455e-08, 1, 3.78297464e-08, -0.448996574, -4.43233645e-08, 0.893533468), cm = CFrame.new(60946.6094, 48.6735229, 1525.91687, -0.0817126185, 8.90751153e-08, 0.996655822, 2.00889794e-08, 1, -8.77269599e-08, -0.996655822, 1.28533992e-08, -0.0817126185) },
+        { upper = 449, mon = "Fishman Commando", quest = "FishmanQuest", qlv = 2, cq = CFrame.new(61122.5625, 18.4716396, 1568.16504), cm = CFrame.new(60946.6094, 48.6735229, 1525.916871) },
+        { upper = 474, mon = "God's Guard", quest = "SkyExp1Quest", qlv = 1, cq = CFrame.new(-4721.71436, 845.277161, -1954.20105), cm = CFrame.new(-4716.95703, 853.089722, -1933.925427) },
+        { upper = 524, mon = "Shanda", quest = "SkyExp1Quest", qlv = 2, cq = CFrame.new(-7859.09814, 5544.19043, -381.476196, -0.422592998, 0, 0.906319618, 0, 1, 0, -0.906319618, 0, -0.422592998), cm = CFrame.new(-7904.57373, 5584.37646, -459.62973, 0.65171206, 5.11171692e-08, 0.758466363, -4.76232476e-09, 1, -6.33034247e-08, -0.758466363, 3.76435416e-08, 0.65171206) },
+        { upper = 549, mon = "Royal Squad", quest = "SkyExp2Quest", qlv = 1, cq = CFrame.new(-7906.81592, 5634.6626, -1411.99194, 0, 0, -1, 0, 1, 0, 1, 0, 0), cm = CFrame.new(-7555.04199, 5606.90479, -1303.24744, -0.896107852, -9.6057462e-10, -0.443836004, -4.24974544e-09, 1, 6.41599973e-09, 0.443836004, 7.63560326e-09, -0.896107852) },
+        { upper = 624, mon = "Royal Soldier", quest = "SkyExp2Quest", qlv = 2, cq = CFrame.new(-7906.81592, 5634.6626, -1411.99194, 0, 0, -1, 0, 1, 0, 1, 0, 0), cm = CFrame.new(-7837.31152, 5649.65186, -1791.08582, -0.716008604, 0.0104285581, -0.698013008, 5.02521061e-06, 0.99988848, 0.0149335321, 0.69809103, 0.0106890313, -0.715928733) },
+        { upper = 649, mon = "Galley Pirate", quest = "FountainQuest", qlv = 1, cq = CFrame.new(5259.81982, 37.3500175, 4050.0293, 0.087131381, 0, 0.996196866, 0, 1, 0, -0.996196866, 0, 0.087131381), cm = CFrame.new(5569.80518, 38.5269432, 3849.01196, 0.896460414, 3.98027495e-08, 0.443124533, -1.34262139e-08, 1, -6.26611296e-08, -0.443124533, 5.02237434e-08, 0.896460414) },
+        { upper = math.huge, mon = "Galley Captain", quest = "FountainQuest", qlv = 2, cq = CFrame.new(5259.81982, 37.3500175, 4050.0293, 0.087131381, 0, 0.996196866, 0, 1, 0, -0.996196866, 0, 0.087131381), cm = CFrame.new(5782.90186, 94.5326462, 4716.78174, 0.361808896, -1.24757526e-06, -0.932252586, 2.16989656e-06, 1, -4.96097414e-07, 0.932252586, -1.84339774e-06, 0.361808896) },
+    },
+    Sea2 = {
+        { upper = 724, mon = "Raider", quest = "Area1Quest", qlv = 1, cq = CFrame.new(-429.543518, 71.7699966, 1836.18188, -0.22495985, 0, -0.974368095, 0, 1, 0, 0.974368095, 0, -0.22495985), cm = CFrame.new(-737.026123, 10.1748352, 2392.57959, 0.272128761, 0, -0.962260842, -0, 1, -0, 0.962260842, 0, 0.272128761) },
+        { upper = 774, mon = "Mercenary", quest = "Area1Quest", qlv = 2, cq = CFrame.new(-429.543518, 71.7699966, 1836.18188, -0.22495985, 0, -0.974368095, 0, 1, 0, 0.974368095, 0, -0.22495985), cm = CFrame.new(-1022.21271, 72.9855194, 1891.39148, -0.990782857, 0, -0.135460541, 0, 1, 0, 0.135460541, 0, -0.990782857) },
+        { upper = 799, mon = "Swan Pirate", quest = "Area2Quest", qlv = 1, cq = CFrame.new(638.43811, 71.769989, 918.282898, 0.139203906, 0, 0.99026376, 0, 1, 0, -0.99026376, 0, 0.139203906), cm = CFrame.new(976.467651, 111.174057, 1229.1084, 0.00852567982, -4.73897828e-08, -0.999963999, 1.12251888e-08, 1, -4.7295778e-08, 0.999963999, -1.08215579e-08, 0.00852567982) },
+        { upper = 874, mon = "Factory Staff", quest = "Area2Quest", qlv = 2, cq = CFrame.new(638.43811, 71.769989, 918.282898, 0.139203906, 0, 0.99026376, 0, 1, 0, -0.99026376, 0, 0.139203906), cm = CFrame.new(336.74585, 73.1620483, -224.129272, 0.993632793, 3.40154607e-08, 0.112668738, -3.87658332e-08, 1, 3.99718729e-08, -0.112668738, -4.40850592e-08, 0.993632793) },
+        { upper = 899, mon = "Marine Lieutenant", quest = "MarineQuest3", qlv = 1, cq = CFrame.new(-2440.79639, 71.7140732, -3216.06812, 0.866007268, 0, 0.500031412, 0, 1, 0, -0.500031412, 0, 0.866007268), cm = CFrame.new(-2842.69922, 72.9919434, -2901.90479, -0.762281299, 0, -0.64724648, 0, 1.00000012, 0, 0.64724648, 0, -0.762281299) },
+        { upper = 949, mon = "Marine Captain", quest = "MarineQuest3", qlv = 2, cq = CFrame.new(-2440.79639, 71.7140732, -3216.06812, 0.866007268, 0, 0.500031412, 0, 1, 0, -0.500031412, 0, 0.866007268), cm = CFrame.new(-1814.70313, 72.9919434, -3208.86621, -0.900422215, 7.93464423e-08, -0.435017526, 3.68856199e-08, 1, 1.06050372e-07, 0.435017526, 7.94441988e-08, -0.900422215) },
+        { upper = 974, mon = "Zombie", quest = "ZombieQuest", qlv = 1, cq = CFrame.new(-5497.06152, 47.5923004, -795.237061, -0.29242146, 0, -0.95628953, 0, 1, 0, 0.95628953, 0, -0.29242146), cm = CFrame.new(-5649.23438, 126.0578, -737.773743, 0.355238914, -8.10359282e-08, 0.934775114, 1.65461245e-08, 1, 8.04023372e-08, -0.934775114, -1.3095117e-08, 0.355238914) },
+        { upper = 999, mon = "Vampire", quest = "ZombieQuest", qlv = 2, cq = CFrame.new(-5497.06152, 47.5923004, -795.237061, -0.29242146, 0, -0.95628953, 0, 1, 0, 0.95628953, 0, -0.29242146), cm = CFrame.new(-6030.32031, 0.4377408, -1313.5564, -0.856965423, 3.9138893e-08, -0.515373945, -1.12178942e-08, 1, 9.45958547e-08, 0.515373945, 8.68467822e-08, -0.856965423) },
+        { upper = 1049, mon = "Snow Trooper", quest = "SnowMountainQuest", qlv = 1, cq = CFrame.new(609.858826, 400.119904, -5372.25928, -0.374604106, 0, 0.92718488, 0, 1, 0, -0.92718488, 0, -0.374604106), cm = CFrame.new(621.003418, 391.361053, -5335.43604, 0.481644779, 0, 0.876366913, 0, 1, 0, -0.876366913, 0, 0.481644779) },
+        { upper = 1099, mon = "Winter Warrior", quest = "SnowMountainQuest", qlv = 2, cq = CFrame.new(609.858826, 400.119904, -5372.25928, -0.374604106, 0, 0.92718488, 0, 1, 0, -0.92718488, 0, -0.374604106), cm = CFrame.new(1295.62683, 429.447784, -5087.04492, -0.698032081, -8.28980049e-08, -0.71606636, -1.98835952e-08, 1, -9.63858184e-08, 0.71606636, -5.30424877e-08, -0.698032081) },
+        { upper = 1124, mon = "Lab Subordinate", quest = "IceSideQuest", qlv = 1, cq = CFrame.new(-6064.06885, 15.2422857, -4902.97852, 0.453972578, -0, -0.891015649, 0, 1, -0, 0.891015649, 0, 0.453972578), cm = CFrame.new(-5769.2041, 37.9288292, -4468.38721, -0.569419742, -2.49055017e-08, 0.822046936, -6.96206541e-08, 1, -1.79282633e-08, -0.822046936, -6.74401548e-08, -0.569419742) },
+        { upper = 1174, mon = "Horned Warrior", quest = "IceSideQuest", qlv = 2, cq = CFrame.new(-6064.06885, 15.2422857, -4902.97852, 0.453972578, -0, -0.891015649, 0, 1, -0, 0.891015649, 0, 0.453972578), cm = CFrame.new(-6401.27979, 15.9775667, -5948.24316, 0.388303697, 0, -0.921531856, 0, 1, 0, 0.921531856, 0, 0.388303697) },
+        { upper = 1199, mon = "Magma Ninja", quest = "FireSideQuest", qlv = 1, cq = CFrame.new(-5428.03174, 15.0622921, -5299.43457, -0.882952213, 0, 0.469463557, 0, 1, 0, -0.469463557, 0, -0.882952213), cm = CFrame.new(-5466.06445, 57.6952019, -5837.42822, -0.988835871, 0, -0.149006829, 0, 1, 0, 0.149006829, 0, -0.988835871) },
+        { upper = 1249, mon = "Lava Pirate", quest = "FireSideQuest", qlv = 2, cq = CFrame.new(-5431.09473, 15.9868021, -5296.53223, 0.831796765, 1.15322464e-07, -0.555080295, -1.10814341e-07, 1, 4.17010995e-08, 0.555080295, 2.68240168e-08, 0.831796765), cm = CFrame.new(-5169.71729, 34.1234779, -4669.73633, -0.196780294, 0, 0.98044765, 0, 1.00000012, -0, -0.98044765, 0, -0.196780294) },
+        { upper = 1274, mon = "Ship Deckhand", quest = "ShipQuest1", qlv = 1, cq = CFrame.new(1037.80127, 125.092171, 32911.6016, -0.244533166, -0, -0.969640911, -0, 1.00000012, -0, 0.96964103, 0, -0.244533136), cm = CFrame.new(1163.80872, 138.288452, 33058.4258, -0.998580813, 5.49076979e-08, -0.0532564968, 5.57436763e-08, 1, -1.42118655e-08, 0.0532564968, -1.71604082e-08, -0.998580813) },
+        { upper = 1299, mon = "Ship Engineer", quest = "ShipQuest1", qlv = 2, cq = CFrame.new(1037.80127, 125.092171, 32911.6016, -0.244533166, -0, -0.969640911, -0, 1.00000012, -0, 0.96964103, 0, -0.244533136), cm = CFrame.new(921.30249023438, 125.400390625, 32937.34375) },
+        { upper = 1324, mon = "Ship Steward", quest = "ShipQuest2", qlv = 1, cq = CFrame.new(968.80957, 125.092171, 33244.125, -0.869560242, 1.51905191e-08, -0.493826836, 1.44108379e-08, 1, 5.38534195e-09, 0.493826836, -2.43357912e-09, -0.869560242), cm = CFrame.new(917.96057128906, 136.89932250977, 33343.4140625) },
+        { upper = 1349, mon = "Ship Officer", quest = "ShipQuest2", qlv = 2, cq = CFrame.new(968.80957, 125.092171, 33244.125, -0.869560242, 1.51905191e-08, -0.493826836, 1.44108379e-08, 1, 5.38534195e-09, 0.493826836, -2.43357912e-09, -0.869560242), cm = CFrame.new(944.44964599609, 181.40081787109, 33278.9453125) },
+        { upper = 1374, mon = "Arctic Warrior", quest = "FrostQuest", qlv = 1, cq = CFrame.new(5667.6582, 26.7997818, -6486.08984, -0.933587909, 0, -0.358349502, 0, 1, 0, 0.358349502, 0, -0.933587909), cm = CFrame.new(5878.23486, 81.3886948, -6136.35596, -0.451037169, 2.3908234e-07, 0.892505825, -1.08168464e-07, 1, -3.22542007e-07, -0.892505825, -2.4201924e-07, -0.451037169) },
+        { upper = 1424, mon = "Snow Lurker", quest = "FrostQuest", qlv = 2, cq = CFrame.new(5667.6582, 26.7997818, -6486.08984, -0.933587909, 0, -0.358349502, 0, 1, 0, 0.358349502, 0, -0.933587909), cm = CFrame.new(5513.36865, 60.546711, -6809.94971, -0.958693981, -1.65617333e-08, 0.284439981, -4.07668654e-09, 1, 4.44854642e-08, -0.284439981, 4.14883701e-08, -0.958693981) },
+        { upper = 1449, mon = "Sea Soldier", quest = "ForgottenQuest", qlv = 1, cq = CFrame.new(-3054.44458, 235.544281, -10142.8193, 0.990270376, -0, -0.13915664, 0, 1, -0, 0.13915664, 0, 0.990270376), cm = CFrame.new(-3115.78223, 63.8785706, -9808.38574, -0.913427353, 3.11199457e-08, 0.407000452, 7.79564235e-09, 1, -5.89660658e-08, -0.407000452, -5.06883708e-08, -0.913427353) },
+        { upper = math.huge, mon = "Water Fighter", quest = "ForgottenQuest", qlv = 2, cq = CFrame.new(-3054.44458, 235.544281, -10142.8193, 0.990270376, -0, -0.13915664, 0, 1, -0, 0.13915664, 0, 0.990270376), cm = CFrame.new(-3212.99683, 263.809296, -10551.8799, 0.742111444, -5.59139615e-08, -0.670276582, 1.69155214e-08, 1, -6.46908234e-08, 0.670276582, 3.66697037e-08, 0.742111444) },
+    },
+    Sea3 = {
+        { upper = 1524, mon = "Pirate Millionaire", quest = "PiratePortQuest", qlv = 1, cq = CFrame.new(-290.074677, 42.9034653, 5581.58984, 0.965929627, -0, -0.258804798, 0, 1, -0, 0.258804798, 0, 0.965929627), cm = CFrame.new(81.164993286133, 43.755737304688, 5724.7021484375) },
+        { upper = 1574, mon = "Pistol Billionaire", quest = "PiratePortQuest", qlv = 2, cq = CFrame.new(-290.074677, 42.9034653, 5581.58984, 0.965929627, -0, -0.258804798, 0, 1, -0, 0.258804798, 0, 0.965929627), cm = CFrame.new(81.164993286133, 43.755737304688, 5724.7021484375) },
+        { upper = 1599, mon = "Dragon Crew Warrior", quest = "DragonCrewQuest", qlv = 1, cq = CFrame.new(5832.83594, 51.6806107, -1101.51563, 0.898790359, -0, -0.438378751, 0, 1, -0, 0.438378751, 0, 0.898790359), cm = CFrame.new(6241.9951171875, 51.522083282471, -1243.9771728516) },
+        { upper = 1624, mon = "Dragon Crew Archer", quest = "DragonCrewQuest", qlv = 2, cq = CFrame.new(5832.83594, 51.6806107, -1101.51563, 0.898790359, -0, -0.438378751, 0, 1, -0, 0.438378751, 0, 0.898790359), cm = CFrame.new(6488.9155273438, 383.38375854492, -110.66246032715) },
+        { upper = 1649, mon = "Hydra Enforcer", quest = "VenomCrewQuest", qlv = 1, cq = CFrame.new(4620.62, 1002.30, 399.09), cm = CFrame.new(4620.62, 1002.30, 399.09) },
+        { upper = 1699, mon = "Venomous Assailant", quest = "VenomCrewQuest", qlv = 2, cq = CFrame.new(4697.59, 1100.65, 946.40), cm = CFrame.new(4697.59, 1100.65, 946.40) },
+        { upper = 1724, mon = "Marine Commodore", quest = "MarineTreeIsland", qlv = 1, cq = CFrame.new(2180.54126, 27.8156815, -6741.5498, -0.965929747, 0, 0.258804798, 0, 1, 0, -0.258804798, 0, -0.965929747), cm = CFrame.new(2490.0844726563, 190.4232635498, -7160.0502929688) },
+        { upper = 1774, mon = "Marine Rear Admiral", quest = "MarineTreeIsland", qlv = 2, cq = CFrame.new(2180.54126, 27.8156815, -6741.5498, -0.965929747, 0, 0.258804798, 0, 1, 0, -0.258804798, 0, -0.965929747), cm = CFrame.new(3951.3903808594, 229.11549377441, -6912.81640625) },
+        { upper = 1799, mon = "Fishman Raider", quest = "DeepForestIsland3", qlv = 1, cq = CFrame.new(-10581.6563, 330.872955, -8761.18652, -0.882952213, 0, 0.469463557, 0, 1, 0, -0.469463557, 0, -0.882952213), cm = CFrame.new(-10322.400390625, 390.94473266602, -8580.0908203125) },
+        { upper = 1824, mon = "Fishman Captain", quest = "DeepForestIsland3", qlv = 2, cq = CFrame.new(-10581.6563, 330.872955, -8761.18652, -0.882952213, 0, 0.469463557, 0, 1, 0, -0.469463557, 0, -0.882952213), cm = CFrame.new(-11194.541992188, 442.02795410156, -8608.806640625) },
+        { upper = 1849, mon = "Forest Pirate", quest = "DeepForestIsland", qlv = 1, cq = CFrame.new(-13234.04, 331.488495, -7625.40137, 0.707134247, -0, -0.707079291, 0, 1, -0, 0.707079291, 0, 0.707134247), cm = CFrame.new(-13225.809570313, 428.19387817383, -7753.1245117188) },
+        { upper = 1899, mon = "Mythological Pirate", quest = "DeepForestIsland", qlv = 2, cq = CFrame.new(-13234.04, 331.488495, -7625.40137, 0.707134247, -0, -0.707079291, 0, 1, -0, 0.707079291, 0, 0.707134247), cm = CFrame.new(-13869.172851563, 564.95251464844, -7084.4135742188) },
+        { upper = 1924, mon = "Jungle Pirate", quest = "DeepForestIsland2", qlv = 1, cq = CFrame.new(-12680.3818, 389.971039, -9902.01953, -0.0871315002, 0, 0.996196866, 0, 1, 0, -0.996196866, 0, -0.0871315002), cm = CFrame.new(-11982.221679688, 376.32522583008, -10451.415039063) },
+        { upper = 1974, mon = "Musketeer Pirate", quest = "DeepForestIsland2", qlv = 2, cq = CFrame.new(-12680.3818, 389.971039, -9902.01953, -0.0871315002, 0, 0.996196866, 0, 1, 0, -0.996196866, 0, -0.0871315002), cm = CFrame.new(-13282.3046875, 496.23684692383, -9565.150390625) },
+        { upper = 1999, mon = "Reborn Skeleton", quest = "HauntedQuest1", qlv = 1, cq = CFrame.new(-9480.8271484375, 142.13066101074, 5566.0712890625), cm = CFrame.new(-8817.880859375, 191.16761779785, 6298.6557617188) },
+        { upper = 2024, mon = "Living Zombie", quest = "HauntedQuest1", qlv = 2, cq = CFrame.new(-9480.8271484375, 142.13066101074, 5566.0712890625), cm = CFrame.new(-10125.234375, 183.94705200195, 6242.013671875) },
+        { upper = 2049, mon = "Demonic Soul", quest = "HauntedQuest2", qlv = 1, cq = CFrame.new(-9516.9931640625, 178.00651550293, 6078.4653320313), cm = CFrame.new(-9712.03125, 204.69589233398, 6193.322265625) },
+        { upper = 2074, mon = "Posessed Mummy", quest = "HauntedQuest2", qlv = 2, cq = CFrame.new(-9516.9931640625, 178.00651550293, 6078.4653320313), cm = CFrame.new(-9545.7763671875, 69.619895935059, 6339.5615234375) },
+        { upper = 2099, mon = "Peanut Scout", quest = "NutsIslandQuest", qlv = 1, cq = CFrame.new(-2104.17163, 38.1299706, -10194.418, 0.758814394, -1.38604395e-09, 0.651306927, 2.85280208e-08, 1, -3.1108879e-08, -0.651306927, 4.21863646e-08, 0.758814394), cm = CFrame.new(-2098.07544, 192.611862, -10248.8867, 0.983392298, -9.57031787e-08, 0.181492642, 8.7276355e-08, 1, 5.44169616e-08, -0.181492642, -3.76732068e-08, 0.983392298) },
+        { upper = 2124, mon = "Peanut President", quest = "NutsIslandQuest", qlv = 2, cq = CFrame.new(-2104.17163, 38.1299706, -10194.418, 0.758814394, -1.38604395e-09, 0.651306927, 2.85280208e-08, 1, -3.1108879e-08, -0.651306927, 4.21863646e-08, 0.758814394), cm = CFrame.new(-1876.95959, 192.610947, -10542.2939, 0.0553516336, -2.83836812e-08, 0.998466909, -6.89634405e-10, 1, 2.84654931e-08, -0.998466909, -2.26418861e-09, 0.0553516336) },
+        { upper = 2149, mon = "Ice Cream Chef", quest = "IceCreamIslandQuest", qlv = 1, cq = CFrame.new(-820.404358, 65.8453293, -10965.5654, 0.822534859, 5.24448502e-08, -0.568714678, -2.08336317e-08, 1, 6.20846663e-08, 0.568714678, -3.92184099e-08, 0.822534859), cm = CFrame.new(-821.614075, 208.39537, -10990.7617, -0.870096624, 3.18909272e-08, 0.492881238, -1.8357893e-08, 1, -9.71107568e-08, -0.492881238, -9.35439957e-08, -0.870096624) },
+        { upper = 2199, mon = "Ice Cream Commander", quest = "IceCreamIslandQuest", qlv = 2, cq = CFrame.new(-819.376526, 67.4634171, -10967.2832), cm = CFrame.new(-610.11669921875, 208.26904296875, -11253.686523438) },
+        { upper = 2224, mon = "Cookie Crafter", quest = "CakeQuest1", qlv = 1, cq = CFrame.new(-2020.6068115234375, 37.82400894165039, -12027.80859375), cm = CFrame.new(-2286.684326171875, 146.5656280517578, -12226.8818359375) },
+        { upper = 2249, mon = "Cake Guard", quest = "CakeQuest1", qlv = 2, cq = CFrame.new(-2020.6068115234375, 37.82400894165039, -12027.80859375), cm = CFrame.new(-1817.9747314453125, 209.5632781982422, -12288.9228515625) },
+        { upper = 2274, mon = "Baking Staff", quest = "CakeQuest2", qlv = 1, cq = CFrame.new(-1928.31763, 37.7296638, -12840.626), cm = CFrame.new(-1818.347900390625, 93.41275787353516, -12887.66015625) },
+        { upper = 2299, mon = "Head Baker", quest = "CakeQuest2", qlv = 2, cq = CFrame.new(-1928.31763, 37.7296638, -12840.626), cm = CFrame.new(-2288.795166015625, 106.9419174194336, -12811.111328125) },
+        { upper = 2324, mon = "Cocoa Warrior", quest = "ChocQuest1", qlv = 1, cq = CFrame.new(233.23, 29.88, -12201.23), cm = CFrame.new(-21.55, 80.57, -12352.39) },
+        { upper = 2349, mon = "Chocolate Bar Battler", quest = "ChocQuest1", qlv = 2, cq = CFrame.new(233.23, 29.88, -12201.23), cm = CFrame.new(582.59, 77.19, -12463.16) },
+        { upper = 2374, mon = "Sweet Thief", quest = "ChocQuest2", qlv = 1, cq = CFrame.new(150.51, 30.69, -12774.50), cm = CFrame.new(165.19, 76.06, -12600.84) },
+        { upper = 2399, mon = "Candy Rebel", quest = "ChocQuest2", qlv = 2, cq = CFrame.new(150.51, 30.69, -12774.50), cm = CFrame.new(134.87, 77.25, -12876.55) },
+        { upper = 2424, mon = "Candy Pirate", quest = "CandyQuest1", qlv = 1, cq = CFrame.new(-1150.04, 20.38, -14446.33), cm = CFrame.new(-1310.50, 26.02, -14562.40) },
+        { upper = 2449, mon = "Snow Demon", quest = "CandyQuest1", qlv = 2, cq = nil, cm = nil },
+        { upper = 2474, mon = "Isle Outlaw", quest = "TikiQuest1", qlv = 1, cq = CFrame.new(-16548.82, 55.61, -172.81), cm = CFrame.new(-16479.90, 226.61, -300.31) },
+        { upper = 2499, mon = "Island Boy", quest = "TikiQuest1", qlv = 2, cq = CFrame.new(-16548.82, 55.61, -172.81), cm = CFrame.new(-16849.40, 192.87, -150.79) },
+        { upper = 2524, mon = "Sun-kissed Warrior", quest = "TikiQuest2", qlv = 1, cq = CFrame.new(-16538, 55, 1049), cm = CFrame.new(-16347, 64, 984) },
+        { upper = 2549, mon = "Isle Champion", quest = "TikiQuest2", qlv = 2, cq = CFrame.new(-16541.02, 57.31, 1051.46), cm = CFrame.new(-16602.10, 130.39, 1087.25) },
+        { upper = 2574, mon = "Serpent Hunter", quest = "TikiQuest3", qlv = 1, cq = CFrame.new(-16679.48, 176.75, 1474.40), cm = CFrame.new(-16679.48, 176.75, 1474.40) },
+        { upper = 2599, mon = "Skull Slayer", quest = "TikiQuest3", qlv = 2, cq = CFrame.new(-16759.59, 71.28, 1595.34), cm = CFrame.new(-16759.59, 71.28, 1595.34) },
+        { upper = 2624, mon = "Reef Bandit", quest = "SubmergedQuest1", qlv = 1, cq = CFrame.new(10882.264, -2086.322, 10034.226), cm = CFrame.new(10736.62, -2087.84, 9338.49) },
+        { upper = 2649, mon = "Coral Pirate", quest = "SubmergedQuest1", qlv = 2, cq = CFrame.new(10882.264, -2086.322, 10034.226), cm = CFrame.new(10965.10, -2158.88, 9177.26) },
+        { upper = 2674, mon = "Sea Chanter", quest = "SubmergedQuest2", qlv = 1, cq = CFrame.new(10882.264, -2086.322, 10034.226), cm = CFrame.new(10621.03, -2087.84, 10102.03) },
+        { upper = 2699, mon = "Ocean Prophet", quest = "SubmergedQuest2", qlv = 2, cq = CFrame.new(10882.264, -2086.322, 10034.226), cm = CFrame.new(11056.14, -2001.67, 10117.45) },
+        { upper = 2724, mon = "High Disciple", quest = "SubmergedQuest3", qlv = 1, cq = CFrame.new(9636.52, -1992.20, 9609.53), cm = CFrame.new(9828.09, -1940.91, 9693.06) },
+        { upper = math.huge, mon = "Grand Devotee", quest = "SubmergedQuest3", qlv = 2, cq = CFrame.new(9636.52, -1992.20, 9609.53), cm = CFrame.new(9557.58, -1928.04, 9859.18) },
+    },
+}
+
+local SUBMERGED_MOBS = {
+    ["Reef Bandit"] = true, ["Coral Pirate"] = true, ["Sea Chanter"] = true,
+    ["Ocean Prophet"] = true, ["High Disciple"] = true, ["Grand Devotee"] = true,
+}
+
+-- Zonas de aproximacion (de Quantum): sirven para que carguen los spawns de la isla
+local AREA_FALLBACK = {
+    ["Hydra Enforcer"] = CFrame.new(5294, 1005, 391), ["Venomous Assailant"] = CFrame.new(5294, 1005, 391),
+    ["Cocoa Warrior"] = CFrame.new(219, 127, -12604), ["Chocolate Bar Battler"] = CFrame.new(219, 127, -12604),
+    ["Sweet Thief"] = CFrame.new(219, 127, -12604), ["Candy Rebel"] = CFrame.new(219, 127, -12604),
+    ["Candy Pirate"] = CFrame.new(-1094, 64, -14519), ["Snow Demon"] = CFrame.new(-1094, 64, -14519),
+    ["Isle Outlaw"] = CFrame.new(-16224, 9, 439), ["Island Boy"] = CFrame.new(-16224, 9, 439),
+    ["Sun-kissed Warrior"] = CFrame.new(-16224, 9, 439), ["Isle Champion"] = CFrame.new(-16224, 9, 439),
+    ["Serpent Hunter"] = CFrame.new(-16224, 9, 439), ["Skull Slayer"] = CFrame.new(-16224, 9, 439),
+}
+
+local function PickQuestEntry(list, Lv)
+    for _, e in ipairs(list) do
+        if Lv <= e.upper then return e end
+    end
+    return list[#list]
+end
+
+-- Datos de la mision desde el propio juego (ReplicatedStorage.Quests): Name = texto del titulo
+local function GetQuestInfo(questName, tier)
+    local ok, info = pcall(function()
+        local mod = ReplicatedStorage:FindFirstChild("Quests")
+        local Q = mod and require(mod)
+        return Q and Q[questName] and Q[questName][tier]
+    end)
+    return (ok and type(info) == "table") and info or nil
+end
+
+-- Posicion del NPC de la mision segun el juego (GuideModule.Data.NPCList, igual que Quantum)
+local function GetQuestNPCCFrame(questName)
+    local ok, cf = pcall(function()
+        local mod = ReplicatedStorage:FindFirstChild("GuideModule")
+        local GM = mod and require(mod)
+        local list = GM and GM.Data and GM.Data.NPCList
+        if type(list) ~= "table" then return nil end
+        for k, v in pairs(list) do
+            if type(v) == "table" and v.InternalQuestName
+               and string.lower(tostring(v.InternalQuestName)) == string.lower(questName) then
+                if typeof(k) == "Instance" then
+                    if k:IsA("BasePart") then return k.CFrame end
+                    if k:IsA("Model") then return k:GetPivot() end
+                elseif typeof(k) == "CFrame" then
+                    return k
+                elseif typeof(k) == "Vector3" then
+                    return CFrame.new(k)
+                end
+                local p = v.CFrame or v.Position
+                if typeof(p) == "CFrame" then return p end
+                if typeof(p) == "Vector3" then return CFrame.new(p) end
+            end
+        end
+        return nil
+    end)
+    return ok and cf or nil
+end
+
+-- Busca en vivo la posicion de un mob (spawns del mapa o mob ya cargado); nearCF desempata entre varios spawns
+local function FindMobCFrame(mon, nearCF)
+    local best, bestD
+    local spawns = Workspace:FindFirstChild("_WorldOrigin") and Workspace._WorldOrigin:FindFirstChild("EnemySpawns")
+    if spawns then
+        for _, sp in ipairs(spawns:GetChildren()) do
+            if sp:IsA("BasePart") and IsTargetMobName(sp.Name, mon) then
+                local d = nearCF and (sp.Position - nearCF.Position).Magnitude or 0
+                if not best or d < bestD then best, bestD = sp.CFrame, d end
+            end
+        end
+    end
+    if best then return best end
+    for _, mob in ipairs(Workspace.Enemies:GetChildren()) do
+        if IsTargetMobName(mob.Name, mon) and mob:FindFirstChild("HumanoidRootPart") then
+            return mob.HumanoidRootPart.CFrame
+        end
+    end
+    return nil
+end
+
+local function EnsureIsland(e)
+    local char = LocalPlayer.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    if not hrp or not e then return end
+    local dist = (e.cq.Position - hrp.Position).Magnitude
     if First_Sea then
-        if Lv <= 9 and tostring(LocalPlayer.Team) == "Marines" then
-            Ms="Trainee" NameQuest="MarineQuest" QuestLv=1 NameMon="Trainee"
-            local npc = (Workspace:FindFirstChild("NPCs") and Workspace.NPCs:FindFirstChild("Marine Leader"))
-                or (ReplicatedStorage:FindFirstChild("NPCs") and ReplicatedStorage.NPCs:FindFirstChild("Marine Leader"))
-            CFrameQ = (npc and npc:FindFirstChild("HumanoidRootPart") and npc.HumanoidRootPart.CFrame)
-                or CFrame.new(-2710.1, 24.5, 2104.2)
-            CFrameMon = CFrameQ * CFrame.new(0, 0, -60)
-        elseif Lv <= 9 or _G.SelectMonster == "Bandit [Lv. 5]" then
-            Ms="Bandit" NameQuest="BanditQuest1" QuestLv=1 NameMon="Bandit"
-            CFrameQ=CFrame.new(1060.9,16.5,1547.8) CFrameMon=CFrame.new(1038.6,41.3,1576.5)
-        elseif Lv <= 14 or _G.SelectMonster == "Monkey [Lv. 14]" then
-            Ms="Monkey" NameQuest="JungleQuest" QuestLv=1 NameMon="Monkey"
-            CFrameQ=CFrame.new(-1601.7,36.9,153.4) CFrameMon=CFrame.new(-1448.1,50.9,63.6)
-        elseif Lv <= 29 or _G.SelectMonster == "Gorilla [Lv. 20]" then
-            Ms="Gorilla" NameQuest="JungleQuest" QuestLv=2 NameMon="Gorilla"
-            CFrameQ=CFrame.new(-1601.7,36.9,153.4) CFrameMon=CFrame.new(-1142.6,40.5,-515.4)
-        elseif Lv <= 39 or _G.SelectMonster == "Pirate [Lv. 35]" then
-            Ms="Pirate" NameQuest="BuggyQuest1" QuestLv=1 NameMon="Pirate"
-            CFrameQ=CFrame.new(-1140.2,4.8,3827.4) CFrameMon=CFrame.new(-1201.1,40.6,3857.6)
-        elseif Lv <= 59 or _G.SelectMonster == "Brute [Lv. 45]" then
-            Ms="Brute" NameQuest="BuggyQuest1" QuestLv=2 NameMon="Brute"
-            CFrameQ=CFrame.new(-1140.2,4.8,3827.4) CFrameMon=CFrame.new(-1387.5,24.6,4101.0)
-        elseif Lv <= 74 or _G.SelectMonster == "Desert Bandit [Lv. 60]" then
-            Ms="Desert Bandit" NameQuest="DesertQuest" QuestLv=1 NameMon="Desert Bandit"
-            CFrameQ=CFrame.new(896.5,6.4,4390.1) CFrameMon=CFrame.new(985.0,16.1,4417.9)
-        elseif Lv <= 89 or _G.SelectMonster == "Desert Officer [Lv. 70]" then
-            Ms="Desert Officer" NameQuest="DesertQuest" QuestLv=2 NameMon="Desert Officer"
-            CFrameQ=CFrame.new(896.5,6.4,4390.1) CFrameMon=CFrame.new(1547.2,14.5,4381.8)
-        elseif Lv <= 99 or _G.SelectMonster == "Snow Bandit [Lv. 90]" then
-            Ms="Snow Bandit" NameQuest="SnowQuest" QuestLv=1 NameMon="Snow Bandit"
-            CFrameQ=CFrame.new(1386.8,87.3,-1298.4) CFrameMon=CFrame.new(1356.3,105.8,-1328.2)
-        elseif Lv <= 119 or _G.SelectMonster == "Snowman [Lv. 100]" then
-            Ms="Snowman" NameQuest="SnowQuest" QuestLv=2 NameMon="Snowman"
-            CFrameQ=CFrame.new(1386.8,87.3,-1298.4) CFrameMon=CFrame.new(1218.8,138.0,-1488.0)
-        elseif Lv <= 149 or _G.SelectMonster == "Chief Petty Officer [Lv. 120]" then
-            Ms="Chief Petty Officer" NameQuest="MarineQuest2" QuestLv=1 NameMon="Chief Petty Officer"
-            CFrameQ=CFrame.new(-5035.5,28.7,4324.2) CFrameMon=CFrame.new(-4931.2,65.8,4121.8)
-        elseif Lv <= 174 or _G.SelectMonster == "Sky Bandit [Lv. 150]" then
-            Ms="Sky Bandit" NameQuest="SkyQuest" QuestLv=1 NameMon="Sky Bandit"
-            CFrameQ=CFrame.new(-4842.1,717.7,-2623.0) CFrameMon=CFrame.new(-4955.6,365.5,-2908.2)
-        elseif Lv <= 189 or _G.SelectMonster == "Dark Master [Lv. 175]" then
-            Ms="Dark Master" NameQuest="SkyQuest" QuestLv=2 NameMon="Dark Master"
-            CFrameQ=CFrame.new(-4842.1,717.7,-2623.0) CFrameMon=CFrame.new(-5148.2,439.0,-2333.0)
-        elseif Lv <= 209 or _G.SelectMonster == "Prisoner [Lv. 190]" then
-            Ms="Prisoner" NameQuest="PrisonerQuest" QuestLv=1 NameMon="Prisoner"
-            CFrameQ=CFrame.new(5310.6,0.4,474.9) CFrameMon=CFrame.new(4937.3,0.3,649.6)
-        elseif Lv <= 249 or _G.SelectMonster == "Dangerous Prisoner [Lv. 210]" then
-            Ms="Dangerous Prisoner" NameQuest="PrisonerQuest" QuestLv=2 NameMon="Dangerous Prisoner"
-            CFrameQ=CFrame.new(5310.6,0.4,474.9) CFrameMon=CFrame.new(5099.7,0.4,1055.8)
-        elseif Lv <= 274 or _G.SelectMonster == "Toga Warrior [Lv. 250]" then
-            Ms="Toga Warrior" NameQuest="ColosseumQuest" QuestLv=1 NameMon="Toga Warrior"
-            CFrameQ=CFrame.new(-1577.8,7.4,-2984.5) CFrameMon=CFrame.new(-1872.5,49.1,-2913.8)
-        elseif Lv <= 299 or _G.SelectMonster == "Gladiator [Lv. 275]" then
-            Ms="Gladiator" NameQuest="ColosseumQuest" QuestLv=2 NameMon="Gladiator"
-            CFrameQ=CFrame.new(-1577.8,7.4,-2984.5) CFrameMon=CFrame.new(-1521.4,81.2,-3066.3)
-        elseif Lv <= 324 or _G.SelectMonster == "Military Soldier [Lv. 300]" then
-            Ms="Military Soldier" NameQuest="MagmaQuest" QuestLv=1 NameMon="Military Soldier"
-            CFrameQ=CFrame.new(-5316.1,12.3,8517.0) CFrameMon=CFrame.new(-5369.0,61.2,8556.5)
-        elseif Lv <= 374 or _G.SelectMonster == "Military Spy [Lv. 325]" then
-            Ms="Military Spy" NameQuest="MagmaQuest" QuestLv=2 NameMon="Military Spy"
-            CFrameQ=CFrame.new(-5316.1,12.3,8517.0) CFrameMon=CFrame.new(-5787.0,75.8,8651.7)
-        elseif Lv <= 399 or _G.SelectMonster == "Fishman Warrior [Lv. 375]" then
-            Ms="Fishman Warrior" NameQuest="FishmanQuest" QuestLv=1 NameMon="Fishman Warrior"
-            CFrameQ=CFrame.new(61122.7,18.5,1569.4) CFrameMon=CFrame.new(60844.1,98.5,1298.4)
-            if (LevelFarmQuest or LevelFarmNoQuest) and (CFrameMon.Position - game.Players.LocalPlayer.Character.HumanoidRootPart.Position).Magnitude > 3000 then
-                CommF_:InvokeServer("requestEntrance",Vector3.new(61163.85,11.68,1819.78))
+        if (e.mon == "Fishman Warrior" or e.mon == "Fishman Commando") then
+            if dist > 50000 then
+                StopTween()
+                CommF_:InvokeServer("requestEntrance", Vector3.new(61163.85, 11.68, 1819.78))
+                task.wait(1)
             end
-        elseif Lv <= 449 or _G.SelectMonster == "Fishman Commando [Lv. 400]" then
-            Ms="Fishman Commando" NameQuest="FishmanQuest" QuestLv=2 NameMon="Fishman Commando"
-            CFrameQ=CFrame.new(61122.7,18.5,1569.4) CFrameMon=CFrame.new(61738.4,64.2,1433.8)
-            if (LevelFarmQuest or LevelFarmNoQuest) and (CFrameMon.Position - game.Players.LocalPlayer.Character.HumanoidRootPart.Position).Magnitude > 3000 then
-                CommF_:InvokeServer("requestEntrance",Vector3.new(61163.85,11.68,1819.78))
+        elseif e.mon == "God's Guard" then
+            if dist > 2500 then
+                StopTween()
+                CommF_:InvokeServer("requestEntrance", Vector3.new(-4607.82, 872.54, -1667.56))
+                task.wait(1)
             end
-        elseif Lv <= 474 or _G.SelectMonster == "God's Guard [Lv. 450]" then
-            Ms="God's Guard" NameQuest="SkyExp1Quest" QuestLv=1 NameMon="God's Guard"
-            CFrameQ=CFrame.new(-4721.9,845.3,-1953.8) CFrameMon=CFrame.new(-4628.0,866.9,-1931.2)
-            if (LevelFarmQuest or LevelFarmNoQuest) and (CFrameMon.Position - game.Players.LocalPlayer.Character.HumanoidRootPart.Position).Magnitude > 3000 then
-                CommF_:InvokeServer("requestEntrance",Vector3.new(-4607.82,872.54,-1667.56))
+        elseif e.mon == "Shanda" or e.mon == "Royal Squad" or e.mon == "Royal Soldier" then
+            if dist > 2500 then
+                StopTween()
+                CommF_:InvokeServer("requestEntrance", Vector3.new(-7894.62, 5547.14, -380.29))
+                task.wait(1)
             end
-        elseif Lv <= 524 or _G.SelectMonster == "Shanda [Lv. 475]" then
-            Ms="Shanda" NameQuest="SkyExp1Quest" QuestLv=2 NameMon="Shanda"
-            CFrameQ=CFrame.new(-7863.2,5545.5,-378.4) CFrameMon=CFrame.new(-7685.1,5601.1,-441.4)
-            if (LevelFarmQuest or LevelFarmNoQuest) and (CFrameMon.Position - game.Players.LocalPlayer.Character.HumanoidRootPart.Position).Magnitude > 3000 then
-                CommF_:InvokeServer("requestEntrance",Vector3.new(-7894.62,5547.14,-380.29))
+        elseif dist > 50000 then
+            StopTween()
+            CommF_:InvokeServer("requestEntrance", Vector3.new(3864.85, 6.68, -1926.78))
+            task.wait(1)
+        end
+    elseif Second_Sea then
+        if dist > 30000 then
+            StopTween()
+            if string.find(e.mon, "Ship", 1, true) then
+                CommF_:InvokeServer("requestEntrance", Vector3.new(923.21, 126.98, 32852.83))
+            else
+                CommF_:InvokeServer("requestEntrance", Vector3.new(-6508.56, 89.03, -132.84))
             end
-        elseif Lv <= 549 or _G.SelectMonster == "Royal Squad [Lv. 525]" then
-            Ms="Royal Squad" NameQuest="SkyExp2Quest" QuestLv=1 NameMon="Royal Squad"
-            CFrameQ=CFrame.new(-7903.4,5636.0,-1410.9) CFrameMon=CFrame.new(-7654.3,5637.1,-1407.8)
-        elseif Lv <= 624 or _G.SelectMonster == "Royal Soldier [Lv. 550]" then
-            Ms="Royal Soldier" NameQuest="SkyExp2Quest" QuestLv=2 NameMon="Royal Soldier"
-            CFrameQ=CFrame.new(-7903.4,5636.0,-1410.9) CFrameMon=CFrame.new(-7793.4,5607.2,-2016.6)
-        elseif Lv <= 649 or _G.SelectMonster == "Galley Pirate [Lv. 625]" then
-            Ms="Galley Pirate" NameQuest="FountainQuest" QuestLv=1 NameMon="Galley Pirate"
-            CFrameQ=CFrame.new(5258.3,38.5,4050.0) CFrameMon=CFrame.new(4819.9,0.3,3812.7)
-        elseif Lv >= 650 or _G.SelectMonster == "Galley Captain [Lv. 650]" then
-            Ms="Galley Captain" NameQuest="FountainQuest" QuestLv=2 NameMon="Galley Captain"
-            CFrameQ=CFrame.new(5258.3,38.5,4050.0) CFrameMon=CFrame.new(5527.5,5.4,3948.6)
+            task.wait(1)
+        end
+    elseif Third_Sea and SUBMERGED_MOBS[e.mon] then
+        if hrp.Position.Y > -500 then
+            TweenTo(CFrame.new(-16269.1016, 29.5177539, 1372.3204))
+            task.wait(0.5)
+            pcall(function()
+                local net = ReplicatedStorage:WaitForChild("Modules"):WaitForChild("Net")
+                for _ = 1, 2 do
+                    net:WaitForChild("RF/SubmarineWorkerSpeak"):InvokeServer("TravelToSubmergedIsland")
+                end
+            end)
+            task.wait(2)
         end
     end
-    if Second_Sea then
-        if Lv <= 724 or _G.SelectMonster == "Raider [Lv. 700]" then
-            Ms="Raider" NameQuest="Area1Quest" QuestLv=1 NameMon="Raider"
-            CFrameQ=CFrame.new(-427.6,73.3,1835.4) CFrameMon=CFrame.new(-815.5,140.2,1616.8)
-        elseif Lv <= 749 or _G.SelectMonster == "Mercenary [Lv. 725]" then
-            Ms="Mercenary" NameQuest="Area1Quest" QuestLv=2 NameMon="Mercenary"
-            CFrameQ=CFrame.new(-427.6,73.3,1835.4) CFrameMon=CFrame.new(-920.3,281.0,956.2)
-        elseif Lv <= 774 or _G.SelectMonster == "Swan Pirate [Lv. 775]" then
-            Ms="Swan Pirate" NameQuest="Area2Quest" QuestLv=1 NameMon="Swan Pirate"
-            CFrameQ=CFrame.new(636.8,73.4,918.0) CFrameMon=CFrame.new(851.7,121.9,1247.0)
-        elseif Lv <= 799 or _G.SelectMonster == "Factory Staff [Lv. 800]" then
-            Ms="Factory Staff" NameQuest="Area2Quest" QuestLv=2 NameMon="Factory Staff"
-            CFrameQ=CFrame.new(636.8,73.4,918.0) CFrameMon=CFrame.new(295.0,73.0,-56.0)
-        elseif Lv <= 874 or _G.SelectMonster == "Marine Lieutenant [Lv. 875]" then
-            Ms="Marine Lieutenant" NameQuest="MarineQuest3" QuestLv=1 NameMon="Marine Lieutenant"
-            CFrameQ=CFrame.new(-2442.0,73.4,-3217.5) CFrameMon=CFrame.new(-2086.4,75.0,-3179.0)
-        elseif Lv <= 899 or _G.SelectMonster == "Marine Captain [Lv. 900]" then
-            Ms="Marine Captain" NameQuest="MarineQuest3" QuestLv=2 NameMon="Marine Captain"
-            CFrameQ=CFrame.new(-2442.0,73.4,-3217.5) CFrameMon=CFrame.new(-2010.5,73.0,-3326.6)
-        elseif Lv <= 949 or _G.SelectMonster == "Zombie [Lv. 950]" then
-            Ms="Zombie" NameQuest="GraveyardQuest" QuestLv=1 NameMon="Zombie"
-            CFrameQ=CFrame.new(-5396.7,48.9,-755.8) CFrameMon=CFrame.new(-5407.4,50.4,-1127.3)
-        elseif Lv <= 974 or _G.SelectMonster == "Vampire [Lv. 975]" then
-            Ms="Vampire" NameQuest="GraveyardQuest" QuestLv=2 NameMon="Vampire"
-            CFrameQ=CFrame.new(-5396.7,48.9,-755.8) CFrameMon=CFrame.new(-6033.0,7.0,-1317.0)
-        elseif Lv <= 1049 or _G.SelectMonster == "Snow Trooper [Lv. 1000]" then
-            Ms="Snow Trooper" NameQuest="SnowMountainQuest" QuestLv=1 NameMon="Snow Trooper"
-            CFrameQ=CFrame.new(460.2,403.8,-5475.7) CFrameMon=CFrame.new(327.0,403.8,-5400.0)
-        elseif Lv <= 1099 or _G.SelectMonster == "Winter Warrior [Lv. 1050]" then
-            Ms="Winter Warrior" NameQuest="SnowMountainQuest" QuestLv=2 NameMon="Winter Warrior"
-            CFrameQ=CFrame.new(460.2,403.8,-5475.7) CFrameMon=CFrame.new(523.8,403.8,-5618.9)
-        elseif Lv <= 1124 or _G.SelectMonster == "Lab Subordinate [Lv. 1100]" then
-            Ms="Lab Subordinate" NameQuest="IceSideQuest" QuestLv=1 NameMon="Lab Subordinate"
-            CFrameQ=CFrame.new(-5429.0,16.0,-5298.0) CFrameMon=CFrame.new(-5621.4,20.8,-5141.5)
-        elseif Lv <= 1174 or _G.SelectMonster == "Horned Warrior [Lv. 1125]" then
-            Ms="Horned Warrior" NameQuest="IceSideQuest" QuestLv=2 NameMon="Horned Warrior"
-            CFrameQ=CFrame.new(-5429.0,16.0,-5298.0) CFrameMon=CFrame.new(-5819.4,62.4,-5561.4)
-        elseif Lv <= 1199 or _G.SelectMonster == "Magma Ninja [Lv. 1175]" then
-            Ms="Magma Ninja" NameQuest="HotIslandQuest" QuestLv=1 NameMon="Magma Ninja"
-            CFrameQ=CFrame.new(-5478.4,16.0,-5246.9) CFrameMon=CFrame.new(-5428.0,78.0,-5959.0)
-        elseif Lv <= 1249 or _G.SelectMonster == "Lava Pirate [Lv. 1200]" then
-            Ms="Lava Pirate" NameQuest="HotIslandQuest" QuestLv=2 NameMon="Lava Pirate"
-            CFrameQ=CFrame.new(-5478.4,16.0,-5246.9) CFrameMon=CFrame.new(-5760.8,72.2,-5764.4)
-        elseif Lv <= 1274 or _G.SelectMonster == "Ship Deckhand [Lv. 1250]" then
-            Ms="Ship Deckhand" NameQuest="ShipQuest" QuestLv=1 NameMon="Ship Deckhand"
-            CFrameQ=CFrame.new(906.5,125.0,33078.7) CFrameMon=CFrame.new(809.3,181.5,33328.3)
-        elseif Lv <= 1299 or _G.SelectMonster == "Ship Engineer [Lv. 1275]" then
-            Ms="Ship Engineer" NameQuest="ShipQuest" QuestLv=2 NameMon="Ship Engineer"
-            CFrameQ=CFrame.new(906.5,125.0,33078.7) CFrameMon=CFrame.new(989.0,181.5,33422.0)
-        elseif Lv <= 1324 or _G.SelectMonster == "Ship Steward [Lv. 1300]" then
-            Ms="Ship Steward" NameQuest="ShipQuest" QuestLv=3 NameMon="Ship Steward"
-            CFrameQ=CFrame.new(906.5,125.0,33078.7) CFrameMon=CFrame.new(884.7,256.5,33451.9)
-        elseif Lv <= 1349 or _G.SelectMonster == "Ship Officer [Lv. 1325]" then
-            Ms="Ship Officer" NameQuest="ShipQuest" QuestLv=4 NameMon="Ship Officer"
-            CFrameQ=CFrame.new(906.5,125.0,33078.7) CFrameMon=CFrame.new(822.1,310.5,33341.7)
-        elseif Lv <= 1374 or _G.SelectMonster == "Arctic Warrior [Lv. 1350]" then
-            Ms="Arctic Warrior" NameQuest="FrostQuest" QuestLv=1 NameMon="Arctic Warrior"
-            CFrameQ=CFrame.new(5668.9,28.5,-6483.4) CFrameMon=CFrame.new(5800.0,28.5,-6500.0)
-        elseif Lv <= 1424 or _G.SelectMonster == "Snow Lurker [Lv. 1375]" then
-            Ms="Snow Lurker" NameQuest="FrostQuest" QuestLv=2 NameMon="Snow Lurker"
-            CFrameQ=CFrame.new(5668.9,28.5,-6483.4) CFrameMon=CFrame.new(5900.0,28.5,-6700.0)
-        elseif Lv <= 1449 or _G.SelectMonster == "Sea Soldier [Lv. 1425]" then
-            Ms="Sea Soldier" NameQuest="ForgottenQuest" QuestLv=1 NameMon="Sea Soldier"
-            CFrameQ=CFrame.new(-3054.0,237.2,-10145.0) CFrameMon=CFrame.new(-3190.0,237.0,-10400.0)
-        elseif Lv >= 1450 or _G.SelectMonster == "Water Fighter [Lv. 1450]" then
-            Ms="Water Fighter" NameQuest="ForgottenQuest" QuestLv=2 NameMon="Water Fighter"
-            CFrameQ=CFrame.new(-3054.0,237.2,-10145.0) CFrameMon=CFrame.new(-3385.0,239.0,-10542.0)
+end
+
+function CheckLevel()
+    local Lv = LocalPlayer.Data.Level.Value
+    local e
+    if First_Sea then
+        if Lv <= 9 then
+            if tostring(LocalPlayer.Team) == "Marines" then
+                local npc = (Workspace:FindFirstChild("NPCs") and Workspace.NPCs:FindFirstChild("Marine Leader"))
+                    or (ReplicatedStorage:FindFirstChild("NPCs") and ReplicatedStorage.NPCs:FindFirstChild("Marine Leader"))
+                e = { mon = "Trainee", quest = "MarineQuest", qlv = 1,
+                      cq = (npc and npc:FindFirstChild("HumanoidRootPart") and npc.HumanoidRootPart.CFrame) or CFrame.new(-2710.1, 24.5, 2104.2),
+                      cm = CFrame.new(-2768.0, 24.5, 2140.0) }
+            else
+                e = { mon = "Bandit", quest = "BanditQuest1", qlv = 1,
+                      cq = CFrame.new(1060.9, 16.5, 1547.8), cm = CFrame.new(1038.6, 41.3, 1576.5) }
+            end
+        else
+            e = PickQuestEntry(QUEST_DATA.Sea1, Lv)
         end
+    elseif Second_Sea then
+        e = PickQuestEntry(QUEST_DATA.Sea2, Lv)
+    elseif Third_Sea then
+        e = PickQuestEntry(QUEST_DATA.Sea3, Lv)
     end
-    if Third_Sea then
-        if Lv <= 1524 or _G.SelectMonster == "Pirate Millionaire [Lv. 1500]" then
-            Ms="Pirate Millionaire" NameQuest="PiratePortQuest" QuestLv=1 NameMon="Pirate Millionaire"
-            CFrameQ=CFrame.new(-289.8,43.8,5579.9) CFrameMon=CFrame.new(-471.0,74.0,5904.0)
-        elseif Lv <= 1549 or _G.SelectMonster == "Pistol Billionaire [Lv. 1525]" then
-            Ms="Pistol Billionaire" NameQuest="PiratePortQuest" QuestLv=2 NameMon="Pistol Billionaire"
-            CFrameQ=CFrame.new(-289.8,43.8,5579.9) CFrameMon=CFrame.new(-469.0,74.0,5904.0)
-        elseif Lv <= 1574 or _G.SelectMonster == "Dragon Crew Warrior [Lv. 1575]" then
-            Ms="Dragon Crew Warrior" NameQuest="VenomCrewQuest" QuestLv=1 NameMon="Dragon Crew Warrior"
-            CFrameQ=CFrame.new(5214.3,1003.5,759.5) CFrameMon=CFrame.new(6461.0,383.0,60.0)
-        elseif Lv <= 1624 or _G.SelectMonster == "Dragon Crew Archer [Lv. 1600]" then
-            Ms="Dragon Crew Archer" NameQuest="VenomCrewQuest" QuestLv=2 NameMon="Dragon Crew Archer"
-            CFrameQ=CFrame.new(5214.3,1003.5,759.5) CFrameMon=CFrame.new(6594.0,383.0,139.0)
-        elseif Lv <= 1649 or _G.SelectMonster == "Hydra Enforcer [Lv. 1625]" then
-            Ms="Hydra Enforcer" NameQuest="VenomCrewQuest" QuestLv=3 NameMon="Hydra Enforcer"
-            CFrameQ=CFrame.new(5214.3,1003.5,759.5) CFrameMon=CFrame.new(5710.0,1022.0,428.0)
-        elseif Lv <= 1699 or _G.SelectMonster == "Venomous Assailant [Lv. 1650]" then
-            Ms="Venomous Assailant" NameQuest="VenomCrewQuest" QuestLv=4 NameMon="Venomous Assailant"
-            CFrameQ=CFrame.new(5214.3,1003.5,759.5) CFrameMon=CFrame.new(5545.0,1022.0,282.0)
-        elseif Lv <= 1724 or _G.SelectMonster == "Marine Commodore [Lv. 1700]" then
-            Ms="Marine Commodore" NameQuest="MarineTreeIsland" QuestLv=1 NameMon="Marine Commodore"
-            CFrameQ=CFrame.new(2179.3,28.7,-6740.0) CFrameMon=CFrame.new(2298.0,432.5,-7144.5)
-        elseif Lv <= 1774 or _G.SelectMonster == "Marine Rear Admiral [Lv. 1725]" then
-            Ms="Marine Rear Admiral" NameQuest="MarineTreeIsland" QuestLv=2 NameMon="Marine Rear Admiral"
-            CFrameQ=CFrame.new(2179.3,28.7,-6740.0) CFrameMon=CFrame.new(2764.2,432.5,-7144.5)
-        elseif Lv <= 1799 or _G.SelectMonster == "Fishman Raider [Lv. 1775]" then
-            Ms="Fishman Raider" NameQuest="TurtleQuestA" QuestLv=1 NameMon="Fishman Raider"
-            CFrameQ=CFrame.new(-10812.4,332.4,-8665.4) CFrameMon=CFrame.new(-10993.0,332.0,-8940.0)
-        elseif Lv <= 1824 or _G.SelectMonster == "Fishman Captain [Lv. 1800]" then
-            Ms="Fishman Captain" NameQuest="TurtleQuestA" QuestLv=2 NameMon="Fishman Captain"
-            CFrameQ=CFrame.new(-10812.4,332.4,-8665.4) CFrameMon=CFrame.new(-10856.0,332.0,-9300.0)
-        elseif Lv <= 1849 or _G.SelectMonster == "Forest Pirate [Lv. 1825]" then
-            Ms="Forest Pirate" NameQuest="DeepForestIsland" QuestLv=1 NameMon="Forest Pirate"
-            CFrameQ=CFrame.new(-13232.7,332.4,-7626.0) CFrameMon=CFrame.new(-11975.8,331.8,-10620.0)
-        elseif Lv <= 1899 or _G.SelectMonster == "Mythological Pirate [Lv. 1850]" then
-            Ms="Mythological Pirate" NameQuest="DeepForestIsland" QuestLv=2 NameMon="Mythological Pirate"
-            CFrameQ=CFrame.new(-13232.7,332.4,-7626.0) CFrameMon=CFrame.new(-13545.0,470.0,-6917.0)
-        elseif Lv <= 1924 or _G.SelectMonster == "Jungle Pirate [Lv. 1900]" then
-            Ms="Jungle Pirate" NameQuest="DeepForestIsland2" QuestLv=1 NameMon="Jungle Pirate"
-            CFrameQ=CFrame.new(-12682.1,390.9,-9902.1) CFrameMon=CFrame.new(-12107.0,332.0,-10549.0)
-        elseif Lv <= 1974 or _G.SelectMonster == "Musketeer Pirate [Lv. 1925]" then
-            Ms="Musketeer Pirate" NameQuest="DeepForestIsland2" QuestLv=2 NameMon="Musketeer Pirate"
-            CFrameQ=CFrame.new(-12682.1,390.9,-9902.1) CFrameMon=CFrame.new(-11832.0,332.0,-10440.0)
-        elseif Lv <= 1999 or _G.SelectMonster == "Reborn Skeleton [Lv. 1975]" then
-            Ms="Reborn Skeleton" NameQuest="GraveyardIslandQuest" QuestLv=1 NameMon="Reborn Skeleton"
-            CFrameQ=CFrame.new(-9451.4,142.2,5553.6) CFrameMon=CFrame.new(-9508.6,142.1,5737.4)
-        elseif Lv <= 2024 or _G.SelectMonster == "Living Zombie [Lv. 2000]" then
-            Ms="Living Zombie" NameQuest="GraveyardIslandQuest" QuestLv=2 NameMon="Living Zombie"
-            CFrameQ=CFrame.new(-9451.4,142.2,5553.6) CFrameMon=CFrame.new(-9308.0,142.1,5870.0)
-        elseif Lv <= 2049 or _G.SelectMonster == "Demonic Soul [Lv. 2025]" then
-            Ms="Demonic Soul" NameQuest="GraveyardIslandQuest" QuestLv=3 NameMon="Demonic Soul"
-            CFrameQ=CFrame.new(-9451.4,142.2,5553.6) CFrameMon=CFrame.new(-9507.0,172.0,6158.0)
-        elseif Lv <= 2074 or _G.SelectMonster == "Posessed Mummy [Lv. 2050]" then
-            Ms="Posessed Mummy" NameQuest="GraveyardIslandQuest" QuestLv=4 NameMon="Posessed Mummy"
-            CFrameQ=CFrame.new(-9451.4,142.2,5553.6) CFrameMon=CFrame.new(-9320.0,142.1,6300.0)
-        elseif Lv <= 2099 or _G.SelectMonster == "Peanut Scout [Lv. 2075]" then
-            Ms="Peanut Scout" NameQuest="NutsIslandQuest" QuestLv=1 NameMon="Peanut Scout"
-            CFrameQ=CFrame.new(-2105.5,37.2,-10195.5) CFrameMon=CFrame.new(-2000.0,122.5,-10200.0)
-        elseif Lv <= 2124 or _G.SelectMonster == "Peanut President [Lv. 2100]" then
-            Ms="Peanut President" NameQuest="NutsIslandQuest" QuestLv=2 NameMon="Peanut President"
-            CFrameQ=CFrame.new(-2105.5,37.2,-10195.5) CFrameMon=CFrame.new(-2150.6,122.5,-10359.0)
-        elseif Lv <= 2149 or _G.SelectMonster == "Ice Cream Chef [Lv. 2125]" then
-            Ms="Ice Cream Chef" NameQuest="IceCreamIslandQuest" QuestLv=1 NameMon="Ice Cream Chef"
-            CFrameQ=CFrame.new(-819.4,64.9,-10967.3) CFrameMon=CFrame.new(-789.9,209.4,-11009.9)
-        elseif Lv <= 2199 or _G.SelectMonster == "Ice Cream Commander [Lv. 2150]" then
-            Ms="Ice Cream Commander" NameQuest="IceCreamIslandQuest" QuestLv=2 NameMon="Ice Cream Commander"
-            CFrameQ=CFrame.new(-819.4,64.9,-10967.3) CFrameMon=CFrame.new(-789.9,209.4,-11009.9)
-        elseif Lv <= 2224 or _G.SelectMonster == "Cookie Crafter [Lv. 2200]" then
-            Ms="Cookie Crafter" NameQuest="CakeQuest1" QuestLv=1 NameMon="Cookie Crafter"
-            CFrameQ=CFrame.new(-2022.3,36.9,-12031.0) CFrameMon=CFrame.new(-2321.7,36.7,-12216.8)
-        elseif Lv <= 2249 or _G.SelectMonster == "Cake Guard [Lv. 2225]" then
-            Ms="Cake Guard" NameQuest="CakeQuest1" QuestLv=2 NameMon="Cake Guard"
-            CFrameQ=CFrame.new(-2022.3,36.9,-12031.0) CFrameMon=CFrame.new(-1418.1,36.7,-12255.7)
-        elseif Lv <= 2274 or _G.SelectMonster == "Baking Staff [Lv. 2250]" then
-            Ms="Baking Staff" NameQuest="CakeQuest2" QuestLv=1 NameMon="Baking Staff"
-            CFrameQ=CFrame.new(-1928.3,37.7,-12840.6) CFrameMon=CFrame.new(-1980.4,36.7,-12983.8)
-        elseif Lv <= 2299 or _G.SelectMonster == "Head Baker [Lv. 2275]" then
-            Ms="Head Baker" NameQuest="CakeQuest2" QuestLv=2 NameMon="Head Baker"
-            CFrameQ=CFrame.new(-1928.3,37.7,-12840.6) CFrameMon=CFrame.new(-2251.6,52.3,-13033.4)
-        elseif Lv <= 2324 or _G.SelectMonster == "Cocoa Warrior [Lv. 2300]" then
-            Ms="Cocoa Warrior" NameQuest="ChocQuest1" QuestLv=1 NameMon="Cocoa Warrior"
-            CFrameQ=CFrame.new(231.8,23.9,-12200.3) CFrameMon=CFrame.new(168.0,26.2,-12238.9)
-        elseif Lv <= 2349 or _G.SelectMonster == "Chocolate Bar Battler [Lv. 2325]" then
-            Ms="Chocolate Bar Battler" NameQuest="ChocQuest1" QuestLv=2 NameMon="Chocolate Bar Battler"
-            CFrameQ=CFrame.new(231.8,23.9,-12200.3) CFrameMon=CFrame.new(701.3,25.6,-12708.2)
-        elseif Lv <= 2374 or _G.SelectMonster == "Sweet Thief [Lv. 2350]" then
-            Ms="Sweet Thief" NameQuest="ChocQuest2" QuestLv=1 NameMon="Sweet Thief"
-            CFrameQ=CFrame.new(151.2,23.9,-12774.6) CFrameMon=CFrame.new(-140.3,25.6,-12652.3)
-        elseif Lv <= 2399 or _G.SelectMonster == "Candy Rebel [Lv. 2375]" then
-            Ms="Candy Rebel" NameQuest="ChocQuest2" QuestLv=2 NameMon="Candy Rebel"
-            CFrameQ=CFrame.new(151.2,23.9,-12774.6) CFrameMon=CFrame.new(47.9,25.6,-13029.2)
-        elseif Lv <= 2424 or _G.SelectMonster == "Candy Pirate [Lv. 2400]" then
-            Ms="Candy Pirate" NameQuest="CandyQuest1" QuestLv=1 NameMon="Candy Pirate"
-            CFrameQ=CFrame.new(-1149.3,13.6,-14445.6) CFrameMon=CFrame.new(-1437.6,17.1,-14385.7)
-        elseif Lv <= 2449 or _G.SelectMonster == "Snow Demon [Lv. 2425]" then
-            Ms="Snow Demon" NameQuest="CandyQuest1" QuestLv=2 NameMon="Snow Demon"
-            CFrameQ=CFrame.new(-1149.3,13.6,-14445.6) CFrameMon=CFrame.new(-916.2,17.1,-14638.8)
-        elseif Lv <= 2474 or _G.SelectMonster == "Isle Outlaw [Lv. 2450]" then
-            Ms="Isle Outlaw" NameQuest="TikiQuest1" QuestLv=1 NameMon="Isle Outlaw"
-            CFrameQ=CFrame.new(-16548.8,55.6,-172.8) CFrameMon=CFrame.new(-16122.4,10.6,-257.4)
-        elseif Lv <= 2499 or _G.SelectMonster == "Island Boy [Lv. 2475]" then
-            Ms="Island Boy" NameQuest="TikiQuest1" QuestLv=2 NameMon="Island Boy"
-            CFrameQ=CFrame.new(-16548.8,55.6,-172.8) CFrameMon=CFrame.new(-16736.2,20.5,-131.7)
-        elseif Lv <= 2524 or _G.SelectMonster == "Sun-kissed Warrior [Lv. 2500]" then
-            Ms="Sun-kissed Warrior" NameQuest="TikiQuest2" QuestLv=1 NameMon="Sun-kissed Warrior"
-            CFrameQ=CFrame.new(-16541.0,54.8,1051.5) CFrameMon=CFrame.new(-16413.5,54.6,1054.4)
-        elseif Lv <= 2549 or _G.SelectMonster == "Isle Champion [Lv. 2525]" then
-            Ms="Isle Champion" NameQuest="TikiQuest2" QuestLv=2 NameMon="Isle Champion"
-            CFrameQ=CFrame.new(-16541.0,54.8,1051.5) CFrameMon=CFrame.new(-16787.3,20.6,992.1)
-        elseif Lv <= 2574 or _G.SelectMonster == "Serpent Hunter [Lv. 2550]" then
-            Ms="Serpent Hunter" NameQuest="TikiQuest3" QuestLv=1 NameMon="Serpent Hunter"
-            CFrameQ=CFrame.new(-16665.2,104.6,1579.7) CFrameMon=CFrame.new(-16654.8,105.3,1579.7)
-        elseif Lv <= 2599 or _G.SelectMonster == "Skull Slayer [Lv. 2575]" then
-            Ms="Skull Slayer" NameQuest="TikiQuest3" QuestLv=2 NameMon="Skull Slayer"
-            CFrameQ=CFrame.new(-16665.2,104.6,1579.7) CFrameMon=CFrame.new(-16654.8,105.3,1579.7)
-        elseif Lv <= 2624 or _G.SelectMonster == "Reef Raider [Lv. 2600]" then
-            Ms="Reef Raider" NameQuest="SubmergedQuest1" QuestLv=1 NameMon="Reef Raider"
-            CFrameQ=CFrame.new(-2042.5,-800.3,5210.7) CFrameMon=CFrame.new(-1980.0,-800.0,5500.0)
-        elseif Lv <= 2649 or _G.SelectMonster == "Sea Desperado [Lv. 2625]" then
-            Ms="Sea Desperado" NameQuest="SubmergedQuest1" QuestLv=2 NameMon="Sea Desperado"
-            CFrameQ=CFrame.new(-2042.5,-800.3,5210.7) CFrameMon=CFrame.new(-2300.0,-800.0,5600.0)
-        elseif Lv <= 2674 or _G.SelectMonster == "Coral Warrior [Lv. 2650]" then
-            Ms="Coral Warrior" NameQuest="SubmergedQuest2" QuestLv=1 NameMon="Coral Warrior"
-            CFrameQ=CFrame.new(-2450.0,-800.0,5800.0) CFrameMon=CFrame.new(-2600.0,-800.0,5900.0)
-        elseif Lv <= 2699 or _G.SelectMonster == "Tide Lurker [Lv. 2675]" then
-            Ms="Tide Lurker" NameQuest="SubmergedQuest2" QuestLv=2 NameMon="Tide Lurker"
-            CFrameQ=CFrame.new(-2450.0,-800.0,5800.0) CFrameMon=CFrame.new(-2750.0,-800.0,6000.0)
-        elseif Lv <= 2749 or _G.SelectMonster == "Deep Sea Knight [Lv. 2700]" then
-            Ms="Deep Sea Knight" NameQuest="SubmergedQuest3" QuestLv=1 NameMon="Deep Sea Knight"
-            CFrameQ=CFrame.new(-2900.0,-800.0,6100.0) CFrameMon=CFrame.new(-3100.0,-800.0,6300.0)
-        elseif Lv <= 2799 or _G.SelectMonster == "Submerged Marine [Lv. 2750]" then
-            Ms="Submerged Marine" NameQuest="SubmergedQuest3" QuestLv=2 NameMon="Submerged Marine"
-            CFrameQ=CFrame.new(-2900.0,-800.0,6100.0) CFrameMon=CFrame.new(-3300.0,-800.0,6500.0)
-        elseif Lv >= 2800 or _G.SelectMonster == "Submerged Pirate [Lv. 2800]" then
-            Ms="Submerged Pirate" NameQuest="SubmergedQuest4" QuestLv=1 NameMon="Submerged Pirate"
-            CFrameQ=CFrame.new(-3500.0,-800.0,6700.0) CFrameMon=CFrame.new(-3700.0,-800.0,6900.0)
+    if not e then return end
+
+    -- NPC de la mision: lo que diga el juego; respaldo = coordenadas guardadas
+    local cq = GetQuestNPCCFrame(e.quest) or e.cq
+    -- Mob: en Sea 1 (rework) manda el spawn real; en el resto, el dato guardado y si falta, el spawn real
+    local cm = e.cm
+    if First_Sea or not cm then
+        cm = FindMobCFrame(e.mon, cm) or cm
+    end
+    if not cm then
+        if SUBMERGED_MOBS[e.mon] then
+            SetStatus("Viajando a Submerged Island...")
+            EnsureIsland({ mon = e.mon, cq = CFrame.new(0, 0, 0) })
+            return
         end
+        cm = AREA_FALLBACK[e.mon]
+        if not cm then
+            SetStatus("No encuentro spawn de " .. e.mon)
+            return
+        end
+        SetStatus("Yendo a la isla de " .. e.mon .. "...")
     end
+    cq = cq or cm
+
+    -- Titulo de la mision tal como lo muestra el juego (ej. "Bandits", "Mil. Soldier")
+    local info = GetQuestInfo(e.quest, e.qlv)
+    Ms, NameQuest, QuestLv = e.mon, e.quest, e.qlv
+    NameMon = (info and info.Name) or e.mon
+    CFrameQ, CFrameMon = cq, cm
+    EnsureIsland({ mon = e.mon, cq = cq })
 end
 
 --====================================================================
@@ -1223,10 +1120,14 @@ local function GetNearestRaidMob()
 end
 
 local function DoRaidStep()
-    local raidBtn = Workspace.Map:FindFirstChild("CircleIsland")
-        and Workspace.Map.CircleIsland:FindFirstChild("RaidSummon2")
-        and Workspace.Map.CircleIsland.RaidSummon2.Button:FindFirstChild("Main")
-    local timerVisible = LocalPlayer.PlayerGui.Main.TopHUDList.RaidTimer.Visible
+    local raidBtn = nil
+    pcall(function()
+        raidBtn = Workspace.Map.CircleIsland.RaidSummon2.Button.Main
+    end)
+    local timerVisible = false
+    pcall(function()
+        timerVisible = LocalPlayer.PlayerGui.Main.TopHUDList.RaidTimer.Visible
+    end)
 
     if timerVisible or CheckInRaid() then
         SetStatus("Haciendo Flame Raid (Frags: " .. tostring(LocalPlayer.Data.Fragments.Value) .. "/1500)")
@@ -1268,8 +1169,10 @@ local function HandleSea2ToSea3()
     SetStatus("Desbloqueando Sea 3 (Bartilo / Don Swan / rip_indra)...")
     local bartilo = CommF_:InvokeServer("BartiloQuestProgress", "Bartilo")
     if bartilo == 0 then
-        local qGui = LocalPlayer.PlayerGui.Main.Quest
-        if qGui.Visible and string.find(qGui.Container.QuestTitle.Title.Text, "Swan Pirates") then
+        local qGui = LocalPlayer.PlayerGui.Main:FindFirstChild("Quest")
+        local qText = ""
+        pcall(function() qText = qGui.Container.QuestTitle.Title.Text end)
+        if qGui and qGui.Visible and string.find(qText, "Swan Pirate", 1, true) then
             local mob = Workspace.Enemies:FindFirstChild("Swan Pirate") or Workspace.Enemies:FindFirstChild("Swan Pirate [Lv. 775]")
             if mob then
                 KillTargetMob(mob)
@@ -1428,9 +1331,21 @@ local function FarmCurrentQuest()
     end
 
     if found then
+        SetStatus("Atacando " .. tostring(found.Name))
         KillTargetMob(found, NameMon)
     else
-        TweenTo(CFrameMon)
+        local spawnCF = CFrameMon
+        local spawnsFolder = Workspace:FindFirstChild("_WorldOrigin") and Workspace._WorldOrigin:FindFirstChild("EnemySpawns")
+        if spawnsFolder then
+            for _, sp in ipairs(spawnsFolder:GetChildren()) do
+                if IsTargetMobName(sp.Name, Ms) and sp:IsA("BasePart") then
+                    spawnCF = sp.CFrame
+                    break
+                end
+            end
+        end
+        SetStatus("Buscando " .. tostring(Ms) .. "...")
+        TweenTo(spawnCF * CFrame.new(0, PosY, 0))
     end
 end
 
