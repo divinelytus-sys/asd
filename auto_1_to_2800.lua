@@ -1421,7 +1421,7 @@ local CLOUD_SPOTS = {
     Vector3.new(-4214.73, 1092.53, -387.22),
 }
 local CLOUD_SPOT_RADIUS = 40   -- nubes a menos de X studs de cada punto se rompen desde ese punto
-local CLOUD_MAX_CLICKS  = 20   -- clics maximos por nube en cada visita
+local CLOUD_MAX_CLICKS  = 1    -- un solo ataque por zona
 
 -- Nubes de Workspace.Map.Sky cercanas a un punto, de la mas cercana a la mas lejana
 local function GetCloudsNear(pos, done)
@@ -1493,11 +1493,31 @@ local function ClickCloud(cloud, combo)
     end
 end
 
+-- Se acerca a CLOUD_STAND_DIST studs de la nube antes de golpearla (cada vez que pasa a una nueva)
+local function StandNear(cloud, base)
+    local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+    if not hrp or not cloud.Parent then return end
+    local flatCloud = Vector3.new(cloud.Position.X, base.Y, cloud.Position.Z)
+    local dir = flatCloud - base
+    if dir.Magnitude > CLOUD_STAND_DIST then
+        -- Vuelo (tween), sin tp
+        TweenTo(CFrame.lookAt(flatCloud - dir.Unit * CLOUD_STAND_DIST, flatCloud))
+        hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+        if hrp then
+            local bv = hrp:FindFirstChild("BodyClip") or Instance.new("BodyVelocity")
+            bv.Name = "BodyClip"
+            bv.MaxForce = Vector3.new(1e9, 1e9, 1e9)
+            bv.Velocity = Vector3.zero
+            bv.Parent = hrp
+        end
+    end
+end
+
 local function RestoreCamera()
     pcall(function() Workspace.CurrentCamera.CameraType = Enum.CameraType.Custom end)
 end
 
-local function GoUpperSky()
+local function GoUpperSkyInner()
     local t0 = tick()
     SetStatus("Subiendo al cielo (portal)...")
     if SkyPortal(SKY_HIGH, "subir directo") then return true end
@@ -1530,6 +1550,7 @@ local function GoUpperSky()
             TPLog(string.format("CLOUD | punto %d %s | nubes en radio=%d", si, V3(spotPos), #clouds))
             local success = false
             for _, cloud in ipairs(clouds) do
+                StandNear(cloud, spotPos)
                 local snap = CloudSnapshot(cloud)
                 for i = 1, CLOUD_MAX_CLICKS do
                     if not IsActive() then break end
@@ -1546,15 +1567,28 @@ local function GoUpperSky()
                     end
                 end
                 if success then break end
+                break  -- solo una nube (un ataque) por zona
             end
             RestoreCamera()
             if bv and bv.Parent then bv:Destroy() end
+            local hrpEnd = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+            local bcEnd = hrpEnd and hrpEnd:FindFirstChild("BodyClip")
+            if bcEnd then bcEnd:Destroy() end
             if success then return true end
             if SkyPortal(SKY_HIGH, "tras punto " .. si) then return true end
         end
     end
     TPLog("CLOUD | no se logro subir en " .. string.format("%.0f", tick() - t0) .. "s")
     return false
+end
+
+-- Mientras sube por las nubes se ignora guardar/recoger frutas (rompia el golpe)
+local function GoUpperSky()
+    local prevHold = getgenv().HoldFruitUntil
+    getgenv().HoldFruitUntil = tick() + 600
+    local ok, res = pcall(GoUpperSkyInner)
+    getgenv().HoldFruitUntil = prevHold or 0
+    return ok and res
 end
 
 local function EnsureIsland(e)
