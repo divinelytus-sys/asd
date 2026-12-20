@@ -1015,6 +1015,12 @@ local function AtkLoadRemotes()
     end
 end
 
+-- Limpia la conexion vieja que frenaba animaciones (quedaba viva en el executor al re-ejecutar)
+if getgenv().NoAttackAnimConn then
+    pcall(function() getgenv().NoAttackAnimConn:Disconnect() end)
+    getgenv().NoAttackAnimConn = nil
+end
+
 -- Personaje suelto: sin clics ni animacion de golpe, pero mientras vuela/farmea (BodyClip activo)
 -- reproduce la animacion normal de su personaje para que no quede congelado.
 -- Cambia LOOSE_ANIM a "walk" o "run" si quieres mas movimiento (piernas/brazos).
