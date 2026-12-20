@@ -951,7 +951,20 @@ local function QuantumFastAttack(primaryMob)
         local rootPart = character and character:FindFirstChild("HumanoidRootPart")
         local equippedTool = character and character:FindFirstChildOfClass("Tool")
 
-        if not rootPart or not equippedTool then
+        if not rootPart then
+            return
+        end
+
+        -- Reequipa el estilo/desarme si el personaje pierde el Tool despues
+        -- de cambiar de mission, tomar fruta o reaparecer.
+        if not equippedTool then
+            pcall(function()
+                EquipWeapon(GetMeleeStyle())
+            end)
+            equippedTool = character:FindFirstChildOfClass("Tool")
+        end
+
+        if not equippedTool then
             return
         end
 
