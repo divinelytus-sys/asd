@@ -2144,8 +2144,10 @@ local function NextBuyCandidate()
     local data = LocalPlayer:FindFirstChild("Data")
     local beliV = data and data:FindFirstChild("Beli")
     local fragV = data and data:FindFirstChild("Fragments")
-    local beli  = beliV and tonumber(beliV.Value) or nil
-    local frags = fragV and tonumber(fragV.Value) or nil
+    -- Si el dato todavia no cargo, usar 0 evita que el script intente "comprar"
+    -- solo por tratar un valor desconocido como suficiente.
+    local beli = beliV and tonumber(beliV.Value) or 0
+    local frags = fragV and tonumber(fragV.Value) or 0
 
     local curM, _, curLvl = GetCurrentOwnedMelee()
     if curM and curLvl < MELEE_TARGET then
