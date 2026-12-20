@@ -1015,22 +1015,6 @@ local function AtkLoadRemotes()
     end
 end
 
--- Sin animacion de golpe: se frena cualquier animacion de ataque que se reproduzca (mobs y nubes)
-if getgenv().NoAttackAnimConn then pcall(function() getgenv().NoAttackAnimConn:Disconnect() end) end
-getgenv().NoAttackAnimConn = RunService.Heartbeat:Connect(function()
-    pcall(function()
-        local char = LocalPlayer.Character
-        local hum = char and char:FindFirstChildOfClass("Humanoid")
-        local animator = hum and hum:FindFirstChildOfClass("Animator")
-        if not animator then return end
-        for _, track in ipairs(animator:GetPlayingAnimationTracks()) do
-            if track.Name:lower():find("basic") or track.Priority.Value >= Enum.AnimationPriority.Action.Value then
-                track:Stop(0)
-            end
-        end
-    end)
-end)
-
 local function QuantumFastAttack(primaryMob)
     if tick() - LastAttackTick < ATTACK_INTERVAL then return end
     LastAttackTick = tick()
