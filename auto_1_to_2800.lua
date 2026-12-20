@@ -1589,7 +1589,7 @@ local VirtualInputManager = game:GetService("VirtualInputManager")
 local CLOUD_STAND_DIST = 5
 local CLOUD_USE_REMOTE = false
 
-local function ClickCloud(cloud, combo)
+local function ClickCloud(cloud, combo, useClick)
     local character = LocalPlayer.Character
     local rootPart = character and character:FindFirstChild("HumanoidRootPart")
     local camera = Workspace.CurrentCamera
@@ -1620,20 +1620,33 @@ local function ClickCloud(cloud, combo)
     local screenX = onScreen and viewportPoint.X or camera.ViewportSize.X / 2
     local screenY = onScreen and viewportPoint.Y or camera.ViewportSize.Y / 2
 
-    pcall(function()
-        VirtualInputManager:SendMouseButtonEvent(screenX, screenY, 0, true, game, 0)
-        task.wait(0.05)
-        VirtualInputManager:SendMouseButtonEvent(screenX, screenY, 0, false, game, 0)
-    end)
+    if useClick then
+        -- Respaldo: clic real (este si hace animacion). Solo se usa si el remoto no rompio la nube
+        pcall(function()
+            VirtualInputManager:SendMouseButtonEvent(screenX, screenY, 0, true, game, 0)
+            task.wait(0.05)
+            VirtualInputManager:SendMouseButtonEvent(screenX, screenY, 0, false, game, 0)
+        end)
+        pcall(function()
+            local equippedTool = character:FindFirstChildOfClass("Tool")
+            if equippedTool then
+                equippedTool:Activate()
+            end
+        end)
+        return
+    end
 
+    -- Golpe por remoto (sin animacion), mismo metodo que el ataque a mobs
     pcall(function()
-        local equippedTool = character:FindFirstChildOfClass("Tool")
-        if equippedTool then
-            equippedTool:Activate()
+        AtkLoadRemotes()
+        if AtkRegAttack and AtkRegHit then
+            local token = tostring(LocalPlayer.UserId):sub(2, 4) .. tostring(coroutine.running()):sub(11, 15)
+            AtkRegAttack:FireServer(FastAttackDelay)
+            AtkRegHit:FireServer(cloud, { { cloud.Parent, cloud } }, nil, nil, token)
         end
     end)
 
-    if CLOUD_USE_REMOTE then
+    if false then
         pcall(function()
             local modules = ReplicatedStorage:FindFirstChild("Modules")
             local net = modules and modules:FindFirstChild("Net")
@@ -1751,6 +1764,11 @@ local function GoUpperSkyInner()
                     break
                 end
                 ClickCloud(cloud, i % 4 + 1)
+                task.wait(0.3)
+                if not CloudBroken(cloud, snap) then
+                    TPLog("CLOUD | el remoto no la rompio, clic de respaldo")
+                    ClickCloud(cloud, i % 4 + 1, true)
+                end
                 task.wait(ATTACK_INTERVAL)
             end
             break  -- solo una nube (un ataque) por zona
