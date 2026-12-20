@@ -1419,8 +1419,8 @@ local SKY_HIGH       = Vector3.new(-6023.58, 5469.72, 2203.31)
 local SKY_HIGH_MIN_Y = 2200  -- Upper Skylands esta muy por encima de las nubes (Y~1092)
 -- Mobs que viven arriba (si ya estas arriba, no bajar)
 local UPPER_SKY_MOBS = { ["Shanda"] = true, ["Royal Squad"] = true, ["Royal Soldier"] = true }
--- Solo SkyExp1Quest (Shanda) necesita romper nubes para subir; Royal Squad/Soldier ya te agarran arriba
-local SKY_CLIMB_MOBS = { ["Shanda"] = true }
+-- Solo mobs de Upper Skylands necesitan romper nubes para subir
+local SKY_CLIMB_MOBS = { ["Shanda"] = true, ["Royal Squad"] = true, ["Royal Soldier"] = true }
 
 -- SkyPortal desactivado por completo: no usar requestEntrance en el cielo (solo vuelo recto + romper nubes)
 local function SkyPortal(dest, label)
@@ -1638,6 +1638,18 @@ local function GoUpperSky()
     return ok and res
 end
 
+local function WaitForZoneChange(checkFn, timeoutSec)
+    local deadline = tick() + (timeoutSec or 3)
+    while IsActive() and tick() < deadline do
+        local h = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+        if h and checkFn(h.Position) then
+            return true
+        end
+        task.wait(0.2)
+    end
+    return false
+end
+
 local function EnsureIsland(e)
     local char = LocalPlayer.Character
     local hrp = char and char:FindFirstChild("HumanoidRootPart")
@@ -1676,17 +1688,14 @@ local function EnsureIsland(e)
                 task.wait(0.3)
             end
             SetStatus(wantFishman and "Entrando a Fishman Island..." or "Saliendo de Fishman Island...")
-            local ok, res = pcall(function() return CommF_:InvokeServer("requestEntrance", dest) end)
-            getgenv().LastPortal = tostring(ok) .. "/" .. tostring(res)
-            TPLog("PORTAL Fishman | " .. (wantFishman and "entrar" or "salir") .. " | ok=" .. tostring(ok) .. " res=" .. tostring(res) .. " | from=" .. V3(hrp.Position))
-            task.wait(0.8)
-            local curHrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-            if wantFishman and curHrp and curHrp.Position.X <= 50000 then
-                pcall(function() CommF_:InvokeServer("requestEntrance", dest) end)
-                task.wait(0.8)
-            elseif not wantFishman and curHrp and curHrp.Position.X > 50000 then
-                pcall(function() CommF_:InvokeServer("requestEntrance", dest) end)
-                task.wait(0.8)
+            for attempt = 1, 3 do
+                local ok, res = pcall(function() return CommF_:InvokeServer("requestEntrance", dest) end)
+                getgenv().LastPortal = tostring(ok) .. "/" .. tostring(res)
+                TPLog("PORTAL Fishman intento " .. attempt .. " | " .. (wantFishman and "entrar" or "salir") .. " | ok=" .. tostring(ok) .. " res=" .. tostring(res) .. " | from=" .. V3(hrp.Position))
+                local arrived = WaitForZoneChange(function(pos)
+                    return (pos.X > 50000) == wantFishman
+                end, 3)
+                if arrived then break end
             end
         end
     end
@@ -2147,9 +2156,12 @@ local function FindWorldFruit(hrp)
                     or (child:IsA("Model") and child.PrimaryPart)
                     or child:FindFirstChildWhichIsA("BasePart")
                 if handle and handle:IsA("BasePart") then
-                    local d = (handle.Position - hrp.Position).Magnitude
-                    if d < bestDist and d <= MAX_FRUIT_DIST then
-                        best, bestHandle, bestDist = child, handle, d
+                    local skipUpper = First_Sea and handle.Position.Y >= SKY_HIGH_MIN_Y and hrp.Position.Y < SKY_HIGH_MIN_Y
+                    if not skipUpper then
+                        local d = (handle.Position - hrp.Position).Magnitude
+                        if d < bestDist and d <= MAX_FRUIT_DIST then
+                            best, bestHandle, bestDist = child, handle, d
+                        end
                     end
                 end
             end
@@ -2787,24 +2799,25 @@ local function CollectSpawnedFruit()
         end
     end
 
-    -- Cielo (Sea 1): si el personaje y la fruta no estan en la misma zona (arriba/abajo),
-    -- usar la puerta (portal) del juego primero. Nunca volar entre cielo superior y suelo.
+    -- Cielo (Sea 1): no subir a Upper Skylands por frutas si no estamos ya arriba
     if First_Sea then
         local fruitUp = handle.Position.Y >= SKY_HIGH_MIN_Y
-        if (hrp.Position.Y >= SKY_HIGH_MIN_Y) ~= fruitUp then
-            StopTween()
+        local playerUp = hrp.Position.Y >= SKY_HIGH_MIN_Y
+        if playerUp ~= fruitUp then
             if fruitUp then
-                SetStatus("Subiendo por nubes (fruta arriba)...")
-                if not GoUpperSky() then return false end
+                -- Ignorar frutas de Upper Skylands mientras no tengamos mision arriba
+                FruitTries[fruit] = 4
+                TPLog("FRUTA | ignorada en Upper Skylands (sin mision arriba): " .. tostring(fruit.Name))
+                return false
             else
+                StopTween()
                 SetStatus("Bajando recto (fruta abajo)...")
                 TweenTo(CFrame.new(SKY_LOW))
-            end
-            hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-            if not hrp then return false end
-            if (hrp.Position.Y >= SKY_HIGH_MIN_Y) ~= fruitUp then
-                TPLog("FRUTA | no se pudo cambiar de zona; no vuelo entre zonas")
-                return false
+                hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+                if not hrp or hrp.Position.Y >= SKY_HIGH_MIN_Y then
+                    TPLog("FRUTA | no se pudo bajar de Upper Skylands")
+                    return false
+                end
             end
         end
     end
