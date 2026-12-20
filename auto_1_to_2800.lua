@@ -58,7 +58,7 @@ local BringRadiusMin  = 50
 local BringRadiusStep = 30
 local BringRadius     = 50
 local BringQuestKey   = nil
-local FastAttackDelay = 0.25
+local FastAttackDelay = 0
 local MAX_LEVEL       = 2800
 
 --====================================================================
@@ -931,66 +931,110 @@ end
 -- Ritmo de golpes: 0.3 -> 0.2 -> 0.3 (se repite), con algun 0.4 de vez en cuando
 local ATTACK_PATTERN = { 0.3, 0.2, 0.3 }
 local ATTACK_SLOW = 0.4
--- Clic REAL de mouse en cada golpe (los remotes solos ya no pegan; los clics reales si, como con las nubes)
-local USE_REAL_CLICK = true
-local VIM_ATTACK = game:GetService("VirtualInputManager")
 local ATTACK_SLOW_CHANCE = 0.15   -- 0.15 = 15% de los golpes; sube/baja a gusto
 local AttackIdx = 1
 local ATTACK_INTERVAL = ATTACK_PATTERN[1]   -- segundos hasta el siguiente golpe
 local LastAttackTick = 0
+
+-- Fast attack copiado del metodo de Quantum (quantum.lua):
+--  * RegisterAttack (RE) + RegisterHit via require(Modules.Net):RemoteEvent("RegisterHit", true)
+--  * hasta 2 objetivos (10 con Buddha) a <= 50 studs, ordenados por cercania
+--  * parte golpeada al azar (brazos) y animacion de golpe rapida
+local ATK_BODY_PARTS = { "RightLowerArm", "RightUpperArm", "LeftLowerArm", "LeftUpperArm", "RightHand", "LeftHand" }
+local ATK_RANGE = 50
+local ATK_TOOLTIPS = { Melee = true, Sword = true, ["Blox Fruit"] = true }
+local AtkNetModule, AtkRegHit, AtkRegAttack, AtkCombatUtil
+
+local function AtkLoadRemotes()
+    local modules = ReplicatedStorage:FindFirstChild("Modules")
+    local net = modules and modules:FindFirstChild("Net")
+    if not net then return end
+    if not AtkRegAttack then AtkRegAttack = net:FindFirstChild("RE/RegisterAttack") end
+    if not AtkRegHit then
+        pcall(function()
+            AtkNetModule = AtkNetModule or require(net)
+            AtkRegHit = AtkNetModule:RemoteEvent("RegisterHit", true)
+        end)
+        if not AtkRegHit then AtkRegHit = net:FindFirstChild("RE/RegisterHit") end
+    end
+    if not AtkCombatUtil and modules then
+        pcall(function()
+            local cu = modules:FindFirstChild("CombatUtil")
+            if cu then AtkCombatUtil = require(cu) end
+        end)
+    end
+end
+
+local function AtkPlayAnim(char, hum)
+    pcall(function()
+        local weapon = char:FindFirstChild("EquippedWeapon")
+        if not hum or not weapon or not AtkCombatUtil then return end
+        local cache = AtkCombatUtil:GetMovesetAnimCache(hum)
+        local wName = AtkCombatUtil:GetWeaponName(weapon)
+        local n = #AtkCombatUtil:GetWeaponData(wName).Moveset.Basic
+        local anim = cache[AtkCombatUtil:GetPureWeaponName(wName) .. "-basic" .. math.random(1, n)]
+        if anim then
+            anim:Play(0, 1, (anim:GetAttribute("SpeedMult") or 1) * 5)
+            anim.TimePosition = 0.01
+        end
+    end)
+end
+
 local function QuantumFastAttack(primaryMob)
     if tick() - LastAttackTick < ATTACK_INTERVAL then return end
     LastAttackTick = tick()
     AttackIdx = AttackIdx % #ATTACK_PATTERN + 1
     ATTACK_INTERVAL = ATTACK_PATTERN[AttackIdx]
-    -- De vez en cuando (~15%) un golpe mas lento de 0.4
+    -- De vez en cuando un golpe mas lento de 0.4
     if math.random() < ATTACK_SLOW_CHANCE then ATTACK_INTERVAL = ATTACK_SLOW end
+
     pcall(function()
         local char = LocalPlayer.Character
-        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+        local hrp = char and (char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart)
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
         local tool = char and char:FindFirstChildOfClass("Tool")
         if not hrp or not tool then return end
+        if not ATK_TOOLTIPS[tool.ToolTip] then return end
 
-        local net = ReplicatedStorage:FindFirstChild("Modules") and ReplicatedStorage.Modules:FindFirstChild("Net")
-        local regAttack = net and net:FindFirstChild("RE/RegisterAttack")
-        local regHit    = net and net:FindFirstChild("RE/RegisterHit")
-        if (not regAttack or not regHit) and tick() - (getgenv().LastAtkWarn or 0) > 30 then
-            getgenv().LastAtkWarn = tick()
-            TPLog("ATAQUE | no existen RE/RegisterAttack o RE/RegisterHit; solo clic del arma")
-        end
+        AtkLoadRemotes()
 
-        local hitTargets = {}
-        local mainPart = nil
+        -- Objetivos: vivos, <= 50 studs, mas cercanos primero (max 2; 10 con Buddha)
+        local maxHits = hrp:FindFirstChild("Buddha") and 10 or 2
+        local cands = {}
+        local part = ATK_BODY_PARTS[math.random(#ATK_BODY_PARTS)]
         for _, mob in ipairs(Workspace.Enemies:GetChildren()) do
-            if mob:FindFirstChild("Humanoid") and mob.Humanoid.Health > 0 and mob:FindFirstChild("HumanoidRootPart") then
-                local mhrp = mob.HumanoidRootPart
-                if (mhrp.Position - hrp.Position).Magnitude <= 65 then
-                    local part = mob:FindFirstChild("Head") or mhrp
-                    table.insert(hitTargets, { mob, part })
-                    if mob == primaryMob or not mainPart then
-                        mainPart = part
-                    end
+            local mh = mob:FindFirstChild("Humanoid")
+            local mr = mob:FindFirstChild("HumanoidRootPart") or mob.PrimaryPart
+            if mr and mh and mh.Health > 0 and not mob:GetAttribute("IsBoat") then
+                local d = (mr.Position - hrp.Position).Magnitude
+                if d <= ATK_RANGE then
+                    table.insert(cands, { mob, mob:FindFirstChild(part) or mr, d })
                 end
             end
         end
+        table.sort(cands, function(x, y)
+            -- el objetivo actual va primero si esta en rango
+            if x[1] == primaryMob then return true end
+            if y[1] == primaryMob then return false end
+            return x[3] < y[3]
+        end)
+        local hitTargets = {}
+        for i = 1, math.min(#cands, maxHits) do
+            table.insert(hitTargets, { cands[i][1], cands[i][2] })
+        end
 
-        if mainPart and #hitTargets > 0 then
-            if regAttack and regHit and (tool.ToolTip == "Melee" or tool.ToolTip == "Sword") then
-                regAttack:FireServer(FastAttackDelay)
+        if #hitTargets > 0 then
+            if AtkRegAttack and AtkRegHit then
+                AtkRegAttack:FireServer(FastAttackDelay)
+                AtkPlayAnim(char, hum)
                 local token = tostring(LocalPlayer.UserId):sub(2, 4) .. tostring(coroutine.running()):sub(11, 15)
-                regHit:FireServer(mainPart, hitTargets, nil, nil, token)
+                AtkRegHit:FireServer(hitTargets[1][2], hitTargets, nil, nil, token)
+            elseif tick() - (getgenv().LastAtkWarn or 0) > 30 then
+                getgenv().LastAtkWarn = tick()
+                TPLog("ATAQUE | faltan remotes: RegisterAttack=" .. tostring(AtkRegAttack ~= nil) .. " RegisterHit=" .. tostring(AtkRegHit ~= nil))
             end
-            -- Clic del arma siempre (respaldo si los remotes no existen)
+            -- Clic del arma (respaldo)
             pcall(function() tool:Activate() end)
-            if USE_REAL_CLICK then
-                pcall(function()
-                    local cam = Workspace.CurrentCamera
-                    local vp = cam and cam.ViewportSize or Vector2.new(800, 600)
-                    local x, y = vp.X / 2, vp.Y * 0.6
-                    VIM_ATTACK:SendMouseButtonEvent(x, y, 0, true, game, 0)
-                    VIM_ATTACK:SendMouseButtonEvent(x, y, 0, false, game, 0)
-                end)
-            end
         end
     end)
 end
