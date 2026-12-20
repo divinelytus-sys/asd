@@ -949,10 +949,12 @@ local function QuantumFastAttack(primaryMob)
         if not hrp or not tool then return end
 
         local net = ReplicatedStorage:FindFirstChild("Modules") and ReplicatedStorage.Modules:FindFirstChild("Net")
-        if not net then return end
-        local regAttack = net:FindFirstChild("RE/RegisterAttack")
-        local regHit    = net:FindFirstChild("RE/RegisterHit")
-        if not regAttack or not regHit then return end
+        local regAttack = net and net:FindFirstChild("RE/RegisterAttack")
+        local regHit    = net and net:FindFirstChild("RE/RegisterHit")
+        if (not regAttack or not regHit) and tick() - (getgenv().LastAtkWarn or 0) > 30 then
+            getgenv().LastAtkWarn = tick()
+            TPLog("ATAQUE | no existen RE/RegisterAttack o RE/RegisterHit; solo clic del arma")
+        end
 
         local hitTargets = {}
         local mainPart = nil
@@ -969,10 +971,13 @@ local function QuantumFastAttack(primaryMob)
             end
         end
 
-        if mainPart and #hitTargets > 0 and (tool.ToolTip == "Melee" or tool.ToolTip == "Sword") then
-            regAttack:FireServer(FastAttackDelay)
-            local token = tostring(LocalPlayer.UserId):sub(2, 4) .. tostring(coroutine.running()):sub(11, 15)
-            regHit:FireServer(mainPart, hitTargets, nil, nil, token)
+        if mainPart and #hitTargets > 0 then
+            if regAttack and regHit and (tool.ToolTip == "Melee" or tool.ToolTip == "Sword") then
+                regAttack:FireServer(FastAttackDelay)
+                local token = tostring(LocalPlayer.UserId):sub(2, 4) .. tostring(coroutine.running()):sub(11, 15)
+                regHit:FireServer(mainPart, hitTargets, nil, nil, token)
+            end
+            -- Clic del arma siempre (respaldo si los remotes no existen)
             pcall(function() tool:Activate() end)
         end
     end)
