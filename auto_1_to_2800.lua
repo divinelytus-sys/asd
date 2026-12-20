@@ -2115,16 +2115,17 @@ local MAX_FRUIT_DIST = 12000  -- ~66 s de vuelo; mas lejos se ignora
 local function IsSpawnedFruitObj(obj)
     if not obj then return false end
     local n = obj.Name
-    if string.find(n, "Dealer") or string.find(n, "Tree") or string.find(n, "Spawner") then
+    if string.find(n, "Dealer") or string.find(n, "Tree") or string.find(n, "Spawner")
+       or string.find(n, "Statue") or string.match(n, "^Fruit%d+$") then
         return false
     end
     if obj:IsA("Tool") then
         return obj.ToolTip == "Blox Fruit" or string.find(n, "Fruit", 1, true) ~= nil
     elseif obj:IsA("Model") then
-        -- Frutas que spawnean naturalmente suelen ser Model ("Fruit " o "<Nombre> Fruit") con Handle/TouchInterest
-        if n == "Fruit " or string.find(n, "Fruit", 1, true) then
-            local part = obj:FindFirstChild("Handle") or obj:FindFirstChild("Fruit") or obj.PrimaryPart
-            if part and part:IsA("BasePart") then
+        -- Frutas reales spawneadas ("Fruit " o "<Nombre> Fruit") tienen Handle/Fruit con TouchInterest; estatuas como Fruit1 no
+        if n == "Fruit " or string.find(n, " Fruit", 1, true) then
+            local part = obj:FindFirstChild("Handle") or obj:FindFirstChild("Fruit")
+            if part and part:IsA("BasePart") and (part:FindFirstChild("TouchInterest") or part:FindFirstChildOfClass("TouchTransmitter")) then
                 return not obj:FindFirstChildOfClass("Humanoid")
             end
         end
