@@ -927,28 +927,65 @@ local ATTACK_PATTERN = { 0.2, 0.3, 0.4, 0.3 }
 local AttackIdx = 1
 local ATTACK_INTERVAL = ATTACK_PATTERN[1]   -- segundos hasta el siguiente golpe
 local LastAttackTick = 0
+-- Quantum FastAttack (RE/RegisterAttack + RE/RegisterHit multi-target)
+local ATTACK_PATTERN = { 0.2, 0.3, 0.4, 0.3 }
+local AttackIdx = 1
+local ATTACK_INTERVAL = ATTACK_PATTERN[1]
+local LastAttackTick = 0
+local LastAttackErrLog = 0
+
+local function DebugAttack(msg)
+    if tick() - LastAttackErrLog > 5 then
+        LastAttackErrLog = tick()
+        LogError("ERR FastAttack: " .. tostring(msg))
+    end
+end
+
 local function QuantumFastAttack(primaryMob)
     if tick() - LastAttackTick < ATTACK_INTERVAL then return end
-    LastAttackTick = tick()
-    AttackIdx = AttackIdx % #ATTACK_PATTERN + 1
-    ATTACK_INTERVAL = ATTACK_PATTERN[AttackIdx]
-    pcall(function()
+
+    local ok, err = pcall(function()
         local char = LocalPlayer.Character
         local hrp = char and char:FindFirstChild("HumanoidRootPart")
         local tool = char and char:FindFirstChildOfClass("Tool")
-        if not hrp or not tool then return end
+        if not hrp then
+            DebugAttack("sin HumanoidRootPart")
+            return
+        end
+        if not tool then
+            EquipWeapon(GetMeleeStyle())
+            tool = char:FindFirstChildOfClass("Tool")
+            if not tool then
+                DebugAttack("sin Tool equipada")
+                return
+            end
+        end
 
         local net = ReplicatedStorage:FindFirstChild("Modules") and ReplicatedStorage.Modules:FindFirstChild("Net")
-        if not net then return end
+        if not net then
+            DebugAttack("no existe ReplicatedStorage.Modules.Net")
+            return
+        end
+
         local regAttack = net:FindFirstChild("RE/RegisterAttack")
         local regHit    = net:FindFirstChild("RE/RegisterHit")
-        if not regAttack or not regHit then return end
+        if not regAttack or not regHit then
+            DebugAttack("faltan remotes: RegisterAttack=" .. tostring(regAttack ~= nil) .. " RegisterHit=" .. tostring(regHit ~= nil))
+            return
+        end
 
         local hitTargets = {}
         local mainPart = nil
-        for _, mob in ipairs(Workspace.Enemies:GetChildren()) do
-            if mob:FindFirstChild("Humanoid") and mob.Humanoid.Health > 0 and mob:FindFirstChild("HumanoidRootPart") then
-                local mhrp = mob.HumanoidRootPart
+        local enemies = Workspace:FindFirstChild("Enemies")
+        if not enemies then
+            DebugAttack("no existe Workspace.Enemies")
+            return
+        end
+
+        for _, mob in ipairs(enemies:GetChildren()) do
+            local mHum = mob:FindFirstChildOfClass("Humanoid")
+            local mhrp = mob:FindFirstChild("HumanoidRootPart")
+            if mHum and mHum.Health > 0 and mhrp then
                 if (mhrp.Position - hrp.Position).Magnitude <= 65 then
                     local part = mob:FindFirstChild("Head") or mhrp
                     table.insert(hitTargets, { mob, part })
@@ -959,18 +996,38 @@ local function QuantumFastAttack(primaryMob)
             end
         end
 
-        if mainPart and #hitTargets > 0 and (tool.ToolTip == "Melee" or tool.ToolTip == "Sword") then
+        if not mainPart or #hitTargets == 0 then
+            return
+        end
+
+        -- Actualiza el ritmo solo cuando realmente se va a lanzar el ataque
+        LastAttackTick = tick()
+        AttackIdx = AttackIdx % #ATTACK_PATTERN + 1
+        ATTACK_INTERVAL = ATTACK_PATTERN[AttackIdx]
+
+        -- Permite Melee, Sword o herramientas sin ToolTip definido
+        local tip = tool.ToolTip
+        if tip == "Melee" or tip == "Sword" or tip == "" or tip == nil then
             regAttack:FireServer(FastAttackDelay)
-            local token = tostring(LocalPlayer.UserId):sub(2, 4) .. tostring(coroutine.running()):sub(11, 15)
+            local coStr = tostring(coroutine.running())
+            local token = tostring(LocalPlayer.UserId):sub(2, 4) .. coStr:sub(math.max(1, #coStr - 4))
             regHit:FireServer(mainPart, hitTargets, nil, nil, token)
+
             if tool:FindFirstChild("LeftClickRemote") then
                 pcall(function() tool.LeftClickRemote:FireServer(Vector3.new(0, -1, 0), 1) end)
             end
             pcall(function() tool:Activate() end)
+        else
+            -- Respaldo si tiene un ToolTip distinto (ej. fruta equipada por error)
+            pcall(function() tool:Activate() end)
+            DebugAttack("ToolTip inesperado: " .. tostring(tip) .. " (" .. tool.Name .. ")")
         end
     end)
-end
 
+    if not ok then
+        DebugAttack("excepcion: " .. tostring(err))
+    end
+end
 --====================================================================
 -- 4. STATS, HAKI, MOVILIDAD Y AUTO GIRAR / ALMACENAR FRUTAS (QUANTUM)
 --====================================================================
