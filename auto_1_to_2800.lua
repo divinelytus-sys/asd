@@ -1015,49 +1015,23 @@ local function AtkLoadRemotes()
     end
 end
 
--- Limpia la conexion vieja que frenaba animaciones (quedaba viva en el executor al re-ejecutar)
-if getgenv().NoAttackAnimConn then
-    pcall(function() getgenv().NoAttackAnimConn:Disconnect() end)
-    getgenv().NoAttackAnimConn = nil
+-- Limpieza de versiones anteriores: si quedaron conexiones vivas en el executor (frenaban o
+-- reemplazaban animaciones), se desconectan y se paran sus animaciones.
+for _, key in ipairs({ "NoAttackAnimConn", "LooseCharConn" }) do
+    local conn = getgenv()[key]
+    if conn then
+        pcall(function() conn:Disconnect() end)
+        getgenv()[key] = nil
+    end
 end
-
--- Personaje suelto: sin clics ni animacion de golpe, pero mientras vuela/farmea (BodyClip activo)
--- reproduce la animacion normal de su personaje para que no quede congelado.
--- Cambia LOOSE_ANIM a "walk" o "run" si quieres mas movimiento (piernas/brazos).
-local LOOSE_ANIM = "idle"
-local LOOSE_PATHS = {
-    idle = { "idle", "Animation1" },
-    walk = { "walk", "WalkAnim" },
-    run  = { "run",  "RunAnim" },
-}
-if getgenv().LooseCharConn then pcall(function() getgenv().LooseCharConn:Disconnect() end) end
-local looseTrack, looseAnimator
-getgenv().LooseCharConn = RunService.Heartbeat:Connect(function()
-    pcall(function()
-        local char = LocalPlayer.Character
-        local hrp = char and char:FindFirstChild("HumanoidRootPart")
-        local hum = char and char:FindFirstChildOfClass("Humanoid")
-        local animator = hum and hum:FindFirstChildOfClass("Animator")
-        if not hrp or not animator then return end
-        local active = hrp:FindFirstChild("BodyClip") ~= nil
-        if not active then
-            if looseTrack then looseTrack:Stop(0.2) end
-            return
+pcall(function()
+    local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+    local animator = hum and hum:FindFirstChildOfClass("Animator")
+    if animator then
+        for _, track in ipairs(animator:GetPlayingAnimationTracks()) do
+            if track.Priority == Enum.AnimationPriority.Movement then track:Stop(0) end
         end
-        if looseAnimator ~= animator or not looseTrack then
-            if looseTrack then looseTrack:Stop(0) end
-            looseAnimator = animator
-            looseTrack = nil
-            local path = LOOSE_PATHS[LOOSE_ANIM]
-            local folder = char:FindFirstChild("Animate") and char.Animate:FindFirstChild(path[1])
-            local anim = folder and folder:FindFirstChild(path[2])
-            if not anim then return end
-            looseTrack = animator:LoadAnimation(anim)
-            looseTrack.Priority = Enum.AnimationPriority.Movement
-            looseTrack.Looped = true
-        end
-        if not looseTrack.IsPlaying then looseTrack:Play(0.2) end
-    end)
+    end
 end)
 
 local function QuantumFastAttack(primaryMob)
@@ -2424,8 +2398,9 @@ local function KillTargetMob(mob, requireQuestMon)
         QuantumFastAttack(mob)
     end
 
+    -- Seguir flotando al matar: sin el BodyClip el personaje se cae (noclip) hasta el siguiente mob
     if bv and bv.Parent then
-        bv:Destroy()
+        bv.Velocity = Vector3.zero
     end
 end
 
