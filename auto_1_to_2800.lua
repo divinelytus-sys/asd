@@ -54,9 +54,9 @@ local TweenSpeedMax   = 180
 local TweenSpeed      = 165   -- vuelo recto siempre entre 150 y 180 studs/s
 local PosY            = 16
 local BringRadiusMax  = 300
-local BringRadiusMin  = 120
+local BringRadiusMin  = 50
 local BringRadiusStep = 30
-local BringRadius     = 300
+local BringRadius     = 50
 local BringQuestKey   = nil
 local FastAttackDelay = 0.25
 local MAX_LEVEL       = 2800
@@ -2181,11 +2181,16 @@ end
 
 local function KillTargetMob(mob, requireQuestMon)
     if not mob or not mob:FindFirstChild("Humanoid") or not mob:FindFirstChild("HumanoidRootPart") then return end
-    -- Reiniciar el radio a 300 cuando cambia la mision
+    -- Primera isla (Trainee / Bandit): siempre Bring de 50 studs; en las demas, probar 300 en cada nueva mision
+    local isStarterIsland = (NameQuest == "MarineQuest" or NameQuest == "BanditQuest1")
     local qKey = tostring(NameQuest or "") .. ":" .. tostring(NameMon or "")
-    if BringQuestKey ~= qKey then
+    if isStarterIsland then
+        BringRadius = 50
+        BringQuestKey = qKey
+    elseif BringQuestKey ~= qKey then
         BringQuestKey = qKey
         BringRadius = BringRadiusMax
+        TPLog("BRING | nueva mision (" .. qKey .. "); probando BringRadius = " .. tostring(BringRadius))
     end
 
     local anchorCF = mob.HumanoidRootPart.CFrame
@@ -2220,9 +2225,9 @@ local function KillTargetMob(mob, requireQuestMon)
             lastProgressTick = tick()
         elseif tick() - lastProgressTick >= 5 then
             lastProgressTick = tick()
-            if BringRadius > BringRadiusMin then
+            if not isStarterIsland and BringRadius > BringRadiusMin then
                 BringRadius = math.max(BringRadiusMin, BringRadius - BringRadiusStep)
-                TPLog("BRING | atascado sin dano; bajando BringRadius a " .. tostring(BringRadius) .. " studs")
+                TPLog("BRING | atascado sin dano en " .. qKey .. "; bajando BringRadius a " .. tostring(BringRadius) .. " studs")
                 SetStatus("Bring ajustado a " .. tostring(BringRadius) .. " studs (anti-atasco)")
             end
             if mob:FindFirstChild("HumanoidRootPart") then
