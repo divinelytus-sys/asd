@@ -52,12 +52,8 @@ local CommE_ = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("CommE")
 local TweenSpeedMin   = 150
 local TweenSpeedMax   = 180
 local TweenSpeed      = 165   -- vuelo recto siempre entre 150 y 180 studs/s
-local PosY            = 16
-local BringRadiusMax  = 300
-local BringRadiusMin  = 50
-local BringRadiusStep = 30
-local BringRadius     = 50
-local BringQuestKey   = nil
+local PosY            = 18    -- altura sobre el mob (Quantum: 18, limitado a 5-25)
+local BringRadius     = 250   -- radio de bring (Quantum: 250)
 local FastAttackDelay = 0
 local MAX_LEVEL       = 2800
 
@@ -882,51 +878,105 @@ local function HasQuestActive(nameMon)
     return true
 end
 
-local function QuantumBringEnemies(targetMob, anchorCF)
+-- Bring estilo Quantum: mobs del mismo nombre cerca (<= BringRadius del objetivo y de ti) reciben
+-- el tag QuantumBringTag (max 4 por ciclo, max 8 en total) y un BodyPosition hacia la posicion del objetivo.
+local BringCache = {}
+local lastBringTick, lastSimTick = 0, 0
+
+local function QuantumBringEnemies(targetMob)
     pcall(function()
-        if not targetMob or not targetMob:FindFirstChild("HumanoidRootPart") then return end
-        local centerCF = anchorCF or targetMob.HumanoidRootPart.CFrame
-        local count = 0
-        for _, mob in ipairs(Workspace.Enemies:GetChildren()) do
-            if mob.Name == targetMob.Name
-               and not string.find(mob.Name, "[Boss]", 1, true)
-               and mob:FindFirstChild("Humanoid") and mob.Humanoid.Health > 0
-               and mob:FindFirstChild("HumanoidRootPart") then
-                local mhrp = mob.HumanoidRootPart
-                local dist = (mhrp.Position - centerCF.Position).Magnitude
-                if dist <= BringRadius then
-                    if not CollectionService:HasTag(mob, "QuantumBringTag") then
-                        CollectionService:AddTag(mob, "QuantumBringTag")
-                    end
-                    local bp = mhrp:FindFirstChild("BringBodyPos")
-                    if not bp then
-                        bp = Instance.new("BodyPosition")
-                        bp.Name = "BringBodyPos"
-                        bp.MaxForce = Vector3.new(1000000, 1000000, 1000000)
-                        bp.P = 8000
-                        bp.D = 600
-                        bp.Parent = mhrp
-                    end
-                    bp.Position = centerCF.Position
-                    mhrp.CanCollide = false
-                    mob.Humanoid.WalkSpeed = 0
-                    mob.Humanoid.JumpPower = 0
-                    count += 1
-                elseif dist > BringRadius then
-                    -- Si el radio bajo, liberar mobs fuera del nuevo limite
-                    local bp = mhrp:FindFirstChild("BringBodyPos")
-                    if bp then bp:Destroy() end
-                    if CollectionService:HasTag(mob, "QuantumBringTag") then
-                        CollectionService:RemoveTag(mob, "QuantumBringTag")
+        local char = LocalPlayer.Character
+        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+        local tHrp = targetMob and (targetMob:FindFirstChild("HumanoidRootPart") or targetMob.PrimaryPart)
+        if not hrp or not tHrp then return end
+        local now = tick()
+        if now - lastBringTick < 0.25 then return end
+        lastBringTick = now
+        local simR = math.clamp(BringRadius + 50, 100, 500)
+        if now - lastSimTick > 3 then
+            lastSimTick = now
+            pcall(function()
+                sethiddenproperty(LocalPlayer, "SimulationRadius", simR)
+                sethiddenproperty(LocalPlayer, "MaxSimulationRadius", simR)
+            end)
+        end
+        BringCache[targetMob.Name] = tHrp.CFrame
+
+        local tagged = CollectionService:GetTagged("QuantumBringTag")
+        for _, m in ipairs(tagged) do
+            local h = m:FindFirstChildOfClass("Humanoid")
+            if not m.Parent or not h or h.Health <= 0 then
+                pcall(function() m:RemoveTag("QuantumBringTag") end)
+            end
+        end
+        if #tagged >= 8 then return end
+
+        local added = 0
+        for _, m in ipairs(Workspace.Enemies:GetChildren()) do
+            if m ~= targetMob and m.Name == targetMob.Name and not m:HasTag("QuantumBringTag")
+               and not Players:GetPlayerFromCharacter(m) then
+                local mr = m:FindFirstChild("HumanoidRootPart") or m.PrimaryPart
+                local mh = m:FindFirstChildOfClass("Humanoid")
+                if mr and mh and mh.Health > 0 then
+                    if (mr.Position - tHrp.Position).Magnitude <= BringRadius
+                       and (mr.Position - hrp.Position).Magnitude <= BringRadius then
+                        m:AddTag("QuantumBringTag")
+                        added += 1
+                        if added >= 4 then return end
                     end
                 end
             end
         end
-        if count > 0 then
-            pcall(function() sethiddenproperty(LocalPlayer, "SimulationRadius", math.huge) end)
-        end
     end)
 end
+
+CollectionService:GetInstanceAddedSignal("QuantumBringTag"):Connect(function(m)
+    task.spawn(function()
+        local mr = m:FindFirstChild("HumanoidRootPart") or m.PrimaryPart
+        local mh = m:FindFirstChildOfClass("Humanoid")
+        if not mr or not mh then
+            pcall(function() m:RemoveTag("QuantumBringTag") end)
+            return
+        end
+        local name = m.Name
+        local bp = mr:FindFirstChild("BringBodyPos")
+        if not bp then
+            bp = Instance.new("BodyPosition")
+            bp.Name = "BringBodyPos"
+            bp.MaxForce = Vector3.new(1000000, 1000000, 1000000)
+            bp.P = 8000
+            bp.D = 600
+            bp.Position = mr.Position
+            bp.Parent = mr
+        end
+        local untilT = tick() + 25
+        local far = 0
+        while IsActive() and m.Parent and mr.Parent and mh.Health > 0
+              and m:HasTag("QuantumBringTag") and tick() < untilT do
+            local myHrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+            local cache = BringCache[name]
+            if myHrp and cache then
+                if (myHrp.Position - mr.Position).Magnitude <= BringRadius + 50 then
+                    for _, part in ipairs(m:GetChildren()) do
+                        if part:IsA("BasePart") then part.CanCollide = false end
+                    end
+                    mr.AssemblyLinearVelocity = Vector3.zero
+                    mr.AssemblyAngularVelocity = Vector3.zero
+                    bp.Position = cache.Position
+                    far = 0
+                else
+                    far += 1
+                end
+            else
+                far += 1
+            end
+            if far > 15 then break end
+            task.wait(0.04)
+        end
+        pcall(function() if bp then bp:Destroy() end end)
+        pcall(function() m:RemoveTag("QuantumBringTag") end)
+    end)
+end)
 
 -- Ritmo de golpes: 0.3 -> 0.2 -> 0.3 (se repite), con algun 0.4 de vez en cuando
 local ATTACK_PATTERN = { 0.3, 0.2, 0.3 }
@@ -1033,8 +1083,6 @@ local function QuantumFastAttack(primaryMob)
                 getgenv().LastAtkWarn = tick()
                 TPLog("ATAQUE | faltan remotes: RegisterAttack=" .. tostring(AtkRegAttack ~= nil) .. " RegisterHit=" .. tostring(AtkRegHit ~= nil))
             end
-            -- Clic del arma (respaldo)
-            pcall(function() tool:Activate() end)
         end
     end)
 end
@@ -2277,21 +2325,16 @@ end
 
 local function KillTargetMob(mob, requireQuestMon)
     if not mob or not mob:FindFirstChild("Humanoid") or not mob:FindFirstChild("HumanoidRootPart") then return end
-    -- Primera isla (Trainee / Bandit): siempre Bring de 50 studs; en las demas, probar 300 en cada nueva mision
-    local isStarterIsland = (NameQuest == "MarineQuest" or NameQuest == "BanditQuest1")
-    local qKey = tostring(NameQuest or "") .. ":" .. tostring(NameMon or "")
-    if isStarterIsland then
-        BringRadius = 50
-        BringQuestKey = qKey
-    elseif BringQuestKey ~= qKey then
-        BringQuestKey = qKey
-        BringRadius = BringRadiusMax
-        TPLog("BRING | nueva mision (" .. qKey .. "); probando BringRadius = " .. tostring(BringRadius))
+
+    -- Posicion de farmeo (Quantum): encima del mob, PosY limitado a 5-25, +0.5 en Z
+    local function FarmCF(m)
+        local r = m:FindFirstChild("HumanoidRootPart") or m.PrimaryPart
+        if not r then return nil end
+        return CFrame.new(r.Position + Vector3.new(0, math.clamp(PosY, 5, 25), 0.5))
     end
 
-    local anchorCF = mob.HumanoidRootPart.CFrame
-    local hoverCF = anchorCF * CFrame.new(0, PosY, 0)
-    TweenTo(hoverCF)
+    local goal = FarmCF(mob)
+    if goal then TweenTo(goal) end
 
     local char = LocalPlayer.Character
     local hrp = char and char:FindFirstChild("HumanoidRootPart")
@@ -2304,34 +2347,13 @@ local function KillTargetMob(mob, requireQuestMon)
         bv.Parent = hrp
     end
 
-    local nextFruitCheck = 0
-    local nextEquip, nextBring = 0, 0
-    local lastHp = mob.Humanoid.Health
-    local lastProgressTick = tick()
+    local nextFruitCheck, nextEquip = 0, 0
     EquipWeapon(GetMeleeStyle())
     while IsActive() and mob.Parent and mob.Humanoid.Health > 0
           and (not requireQuestMon or HasQuestActive(requireQuestMon))
           and LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("Humanoid")
           and LocalPlayer.Character.Humanoid.Health > 0 do
         task.wait()
-        -- Detectar si se quedo bugueado sin bajarle vida al objetivo; bajar radio de 30 en 30 (300 -> 270 -> 240...)
-        local curHp = mob.Humanoid.Health
-        if curHp < lastHp then
-            lastHp = curHp
-            lastProgressTick = tick()
-        elseif tick() - lastProgressTick >= 5 then
-            lastProgressTick = tick()
-            if not isStarterIsland and BringRadius > BringRadiusMin then
-                BringRadius = math.max(BringRadiusMin, BringRadius - BringRadiusStep)
-                TPLog("BRING | atascado sin dano en " .. qKey .. "; bajando BringRadius a " .. tostring(BringRadius) .. " studs")
-                SetStatus("Bring ajustado a " .. tostring(BringRadius) .. " studs (anti-atasco)")
-            end
-            if mob:FindFirstChild("HumanoidRootPart") then
-                anchorCF = mob.HumanoidRootPart.CFrame
-                hoverCF = anchorCF * CFrame.new(0, PosY, 0)
-            end
-        end
-
         -- Prioridad: fruta suelta o compra lista (solo si las habilidades base estan listas en Sea 1)
         if tick() >= nextFruitCheck then
             nextFruitCheck = tick() + 0.5
@@ -2342,42 +2364,17 @@ local function KillTargetMob(mob, requireQuestMon)
             nextEquip = tick() + 0.5
             EquipWeapon(GetMeleeStyle())
         end
+        -- Seguir al mob encima (suave, sin snaps)
         local curHrp = LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-        if curHrp then
-            -- Solo corregir si se desvio; suave (lerp) en vez de forzar el CFrame cada frame
-            if (curHrp.Position - hoverCF.Position).Magnitude > 3 then
-                curHrp.CFrame = curHrp.CFrame:Lerp(hoverCF, 0.35)
+        goal = FarmCF(mob)
+        if curHrp and goal then
+            if (curHrp.Position - goal.Position).Magnitude > 3 then
+                curHrp.CFrame = curHrp.CFrame:Lerp(goal, 0.35)
             end
             curHrp.AssemblyLinearVelocity = Vector3.zero
         end
-        if tick() >= nextBring then
-            nextBring = tick() + 0.1
-            QuantumBringEnemies(mob, anchorCF)
-        end
+        QuantumBringEnemies(mob)
         QuantumFastAttack(mob)
-
-        -- Si el objetivo actual murio y la mision sigue activa, seguir con el mob mas cercano/bajo de vida al lado
-        if (not mob.Parent or mob.Humanoid.Health <= 0) and requireQuestMon and HasQuestActive(requireQuestMon) then
-            local nextMob, bestScore = nil, math.huge
-            for _, cand in ipairs(Workspace.Enemies:GetChildren()) do
-                if IsTargetMobName(cand.Name, Ms) and cand:FindFirstChild("Humanoid") and cand.Humanoid.Health > 0
-                   and cand:FindFirstChild("HumanoidRootPart") then
-                    local d = (cand.HumanoidRootPart.Position - anchorCF.Position).Magnitude
-                    if d <= 75 then
-                        -- Priorizar distancia corta y enemigos con poca vida para no dejar ninguno a un toque
-                        local score = d + (cand.Humanoid.Health / math.max(cand.Humanoid.MaxHealth, 1)) * 20
-                        if score < bestScore then
-                            bestScore, nextMob = score, cand
-                        end
-                    end
-                end
-            end
-            if nextMob then
-                mob = nextMob
-                lastHp = mob.Humanoid.Health
-                lastProgressTick = tick()
-            end
-        end
     end
 
     if bv and bv.Parent then
