@@ -271,7 +271,7 @@ task.spawn(function()
         local beli  = data.Beli.Value
         local frags = data.Fragments.Value
         local sea   = Third_Sea and 3 or (Second_Sea and 2 or 1)
-        local hasDragon = HasItem("Dragon Breath")
+        local hasDragon = HasItem("Dragon Breath") or HasItem("Dragon Claw")
         local char = LocalPlayer.Character
 
         local out = {}
@@ -842,40 +842,50 @@ end
 local function QuestWindowTitle()
     local ok, txt = pcall(function()
         local gui = LocalPlayer:FindFirstChild("PlayerGui")
+        -- Busca el texto "(n/m)" de la mision; si ya esta completa (n >= m) cuenta como SIN mision
+        local function scan(root)
+            for _, v in ipairs(root:GetDescendants()) do
+                if v:IsA("TextLabel") and v.Visible then
+                    local n, m = string.match(v.Text, "%((%d+)/(%d+)%)")
+                    if n then
+                        if tonumber(n) >= tonumber(m) then return nil end
+                        return v.Text
+                    end
+                end
+            end
+            return nil
+        end
+        -- UI nueva
         local qw = gui and gui:FindFirstChild("HUDRoot") and gui.HUDRoot:FindFirstChild("Root")
             and gui.HUDRoot.Root:FindFirstChild("HUD") and gui.HUDRoot.Root.HUD:FindFirstChild("CoreSafeArea")
             and gui.HUDRoot.Root.HUD.CoreSafeArea:FindFirstChild("QuestWindow")
-        if not qw or qw.Visible == false then return nil end
-        for _, v in ipairs(qw:GetDescendants()) do
-            if v:IsA("TextLabel") and v.Visible and string.find(v.Text, "%(%d+/%d+%)") then
-                return v.Text
-            end
+        if qw and qw.Visible ~= false then
+            local r = scan(qw)
+            if r then return r end
+        end
+        -- UI clasica
+        local mq = gui and gui:FindFirstChild("Main") and gui.Main:FindFirstChild("Quest")
+        if mq and mq.Visible then
+            return scan(mq)
         end
         return nil
     end)
     return ok and txt or nil
 end
 
+-- Mision ACTIVA de verdad: debe verse en la interfaz Y ser la que el script tomo para este nivel/mob.
+-- Ya no se confia en la clave local sin ventana: si no hay mision visible, se vuelve a tomar.
+-- (Si el script se reinicia con una mision ajena abierta, se abandona y se retoma la correcta.)
 local function HasQuestActive(nameMon)
-    local title = QuestWindowTitle()
-    getgenv().LastQuestTitle = title or "(sin ventana de mision)"
     local key = tostring(NameQuest) .. ":" .. tostring(QuestLv)
-    local taken = getgenv().TakenQuestKey
-
-    if not title then
-        -- Algunas cuentas/servidores no exponen la ventana de mision aunque
-        -- StartQuest haya sido aceptado. Mantener la clave local evita repetir
-        -- el intento y permite continuar con el ataque y el farm.
-        if taken == key then
-            return true
-        end
-        return false
+    if tick() - (getgenv().QuestCacheT or 0) < 0.3 and getgenv().QuestCacheKey == key then
+        return getgenv().QuestCacheVal
     end
-
-    -- Hay ventana de mision = hay mision. Solo se rechaza si el script
-    -- sabe que tomo OTRA distinta (ej. subio de nivel y toca la siguiente).
-    if taken and taken ~= key then return false end
-    return true
+    local title = QuestWindowTitle()
+    getgenv().LastQuestTitle = title or "(sin mision activa)"
+    local val = (title ~= nil) and (getgenv().TakenQuestKey == key)
+    getgenv().QuestCacheT, getgenv().QuestCacheKey, getgenv().QuestCacheVal = tick(), key, val
+    return val
 end
 
 -- Bring estilo Quantum: mobs del mismo nombre cerca (<= BringRadius del objetivo y de ti) reciben
@@ -1371,44 +1381,44 @@ local QUEST_DATA = {
         { upper = math.huge, mon = "Water Fighter", quest = "ForgottenQuest", qlv = 2, cq = CFrame.new(-3054.44458, 235.544281, -10142.8193, 0.990270376, -0, -0.13915664, 0, 1, -0, 0.13915664, 0, 0.990270376), cm = CFrame.new(-3212.99683, 263.809296, -10551.8799, 0.742111444, -5.59139615e-08, -0.670276582, 1.69155214e-08, 1, -6.46908234e-08, 0.670276582, 3.66697037e-08, 0.742111444) },
     },
     Sea3 = {
-        { upper = 1524, mon = "Pirate Millionaire", quest = "PiratePortQuest", qlv = 1, cq = CFrame.new(-290.074677, 42.9034653, 5581.58984, 0.965929627, -0, -0.258804798, 0, 1, -0, 0.258804798, 0, 0.965929627), cm = CFrame.new(81.164993286133, 43.755737304688, 5724.7021484375) },
-        { upper = 1574, mon = "Pistol Billionaire", quest = "PiratePortQuest", qlv = 2, cq = CFrame.new(-290.074677, 42.9034653, 5581.58984, 0.965929627, -0, -0.258804798, 0, 1, -0, 0.258804798, 0, 0.965929627), cm = CFrame.new(81.164993286133, 43.755737304688, 5724.7021484375) },
-        { upper = 1599, mon = "Dragon Crew Warrior", quest = "DragonCrewQuest", qlv = 1, cq = CFrame.new(5832.83594, 51.6806107, -1101.51563, 0.898790359, -0, -0.438378751, 0, 1, -0, 0.438378751, 0, 0.898790359), cm = CFrame.new(6241.9951171875, 51.522083282471, -1243.9771728516) },
-        { upper = 1624, mon = "Dragon Crew Archer", quest = "DragonCrewQuest", qlv = 2, cq = CFrame.new(5832.83594, 51.6806107, -1101.51563, 0.898790359, -0, -0.438378751, 0, 1, -0, 0.438378751, 0, 0.898790359), cm = CFrame.new(6488.9155273438, 383.38375854492, -110.66246032715) },
-        { upper = 1649, mon = "Hydra Enforcer", quest = "VenomCrewQuest", qlv = 1, cq = CFrame.new(4620.62, 1002.30, 399.09), cm = CFrame.new(4620.62, 1002.30, 399.09) },
-        { upper = 1699, mon = "Venomous Assailant", quest = "VenomCrewQuest", qlv = 2, cq = CFrame.new(4697.59, 1100.65, 946.40), cm = CFrame.new(4697.59, 1100.65, 946.40) },
-        { upper = 1724, mon = "Marine Commodore", quest = "MarineTreeIsland", qlv = 1, cq = CFrame.new(2180.54126, 27.8156815, -6741.5498, -0.965929747, 0, 0.258804798, 0, 1, 0, -0.258804798, 0, -0.965929747), cm = CFrame.new(2490.0844726563, 190.4232635498, -7160.0502929688) },
-        { upper = 1774, mon = "Marine Rear Admiral", quest = "MarineTreeIsland", qlv = 2, cq = CFrame.new(2180.54126, 27.8156815, -6741.5498, -0.965929747, 0, 0.258804798, 0, 1, 0, -0.258804798, 0, -0.965929747), cm = CFrame.new(3951.3903808594, 229.11549377441, -6912.81640625) },
+        { upper = 1524, mon = "Pirate Millionaire", quest = "PiratePortQuest", qlv = 1, cq = CFrame.new(-450.11, 107.68, 5950.73), cm = CFrame.new(81.164993286133, 43.755737304688, 5724.7021484375) },
+        { upper = 1574, mon = "Pistol Billionaire", quest = "PiratePortQuest", qlv = 2, cq = CFrame.new(-450.11, 107.68, 5950.73), cm = CFrame.new(81.164993286133, 43.755737304688, 5724.7021484375) },
+        { upper = 1599, mon = "Dragon Crew Warrior", quest = "DragonCrewQuest", qlv = 1, cq = CFrame.new(6735.11, 126.99, -711.10), cm = CFrame.new(6241.9951171875, 51.522083282471, -1243.9771728516) },
+        { upper = 1624, mon = "Dragon Crew Archer", quest = "DragonCrewQuest", qlv = 2, cq = CFrame.new(6735.11, 126.99, -711.10), cm = CFrame.new(6488.9155273438, 383.38375854492, -110.66246032715) },
+        { upper = 1649, mon = "Hydra Enforcer", quest = "VenomCrewQuest", qlv = 1, cq = CFrame.new(5214.34, 1003.47, 759.51), cm = CFrame.new(4620.62, 1002.30, 399.09) },
+        { upper = 1699, mon = "Venomous Assailant", quest = "VenomCrewQuest", qlv = 2, cq = CFrame.new(5214.34, 1003.47, 759.51), cm = CFrame.new(4697.59, 1100.65, 946.40) },
+        { upper = 1724, mon = "Marine Commodore", quest = "MarineTreeIsland", qlv = 1, cq = CFrame.new(2485.73, 73.35, -6788.62), cm = CFrame.new(2490.0844726563, 190.4232635498, -7160.0502929688) },
+        { upper = 1774, mon = "Marine Rear Admiral", quest = "MarineTreeIsland", qlv = 2, cq = CFrame.new(2485.73, 73.35, -6788.62), cm = CFrame.new(3951.3903808594, 229.11549377441, -6912.81640625) },
         { upper = 1799, mon = "Fishman Raider", quest = "DeepForestIsland3", qlv = 1, cq = CFrame.new(-10581.6563, 330.872955, -8761.18652, -0.882952213, 0, 0.469463557, 0, 1, 0, -0.469463557, 0, -0.882952213), cm = CFrame.new(-10322.400390625, 390.94473266602, -8580.0908203125) },
         { upper = 1824, mon = "Fishman Captain", quest = "DeepForestIsland3", qlv = 2, cq = CFrame.new(-10581.6563, 330.872955, -8761.18652, -0.882952213, 0, 0.469463557, 0, 1, 0, -0.469463557, 0, -0.882952213), cm = CFrame.new(-11194.541992188, 442.02795410156, -8608.806640625) },
         { upper = 1849, mon = "Forest Pirate", quest = "DeepForestIsland", qlv = 1, cq = CFrame.new(-13234.04, 331.488495, -7625.40137, 0.707134247, -0, -0.707079291, 0, 1, -0, 0.707079291, 0, 0.707134247), cm = CFrame.new(-13225.809570313, 428.19387817383, -7753.1245117188) },
         { upper = 1899, mon = "Mythological Pirate", quest = "DeepForestIsland", qlv = 2, cq = CFrame.new(-13234.04, 331.488495, -7625.40137, 0.707134247, -0, -0.707079291, 0, 1, -0, 0.707079291, 0, 0.707134247), cm = CFrame.new(-13869.172851563, 564.95251464844, -7084.4135742188) },
         { upper = 1924, mon = "Jungle Pirate", quest = "DeepForestIsland2", qlv = 1, cq = CFrame.new(-12680.3818, 389.971039, -9902.01953, -0.0871315002, 0, 0.996196866, 0, 1, 0, -0.996196866, 0, -0.0871315002), cm = CFrame.new(-11982.221679688, 376.32522583008, -10451.415039063) },
         { upper = 1974, mon = "Musketeer Pirate", quest = "DeepForestIsland2", qlv = 2, cq = CFrame.new(-12680.3818, 389.971039, -9902.01953, -0.0871315002, 0, 0.996196866, 0, 1, 0, -0.996196866, 0, -0.0871315002), cm = CFrame.new(-13282.3046875, 496.23684692383, -9565.150390625) },
-        { upper = 1999, mon = "Reborn Skeleton", quest = "HauntedQuest1", qlv = 1, cq = CFrame.new(-9480.8271484375, 142.13066101074, 5566.0712890625), cm = CFrame.new(-8817.880859375, 191.16761779785, 6298.6557617188) },
-        { upper = 2024, mon = "Living Zombie", quest = "HauntedQuest1", qlv = 2, cq = CFrame.new(-9480.8271484375, 142.13066101074, 5566.0712890625), cm = CFrame.new(-10125.234375, 183.94705200195, 6242.013671875) },
-        { upper = 2049, mon = "Demonic Soul", quest = "HauntedQuest2", qlv = 1, cq = CFrame.new(-9516.9931640625, 178.00651550293, 6078.4653320313), cm = CFrame.new(-9712.03125, 204.69589233398, 6193.322265625) },
-        { upper = 2074, mon = "Posessed Mummy", quest = "HauntedQuest2", qlv = 2, cq = CFrame.new(-9516.9931640625, 178.00651550293, 6078.4653320313), cm = CFrame.new(-9545.7763671875, 69.619895935059, 6339.5615234375) },
-        { upper = 2099, mon = "Peanut Scout", quest = "NutsIslandQuest", qlv = 1, cq = CFrame.new(-2104.17163, 38.1299706, -10194.418, 0.758814394, -1.38604395e-09, 0.651306927, 2.85280208e-08, 1, -3.1108879e-08, -0.651306927, 4.21863646e-08, 0.758814394), cm = CFrame.new(-2098.07544, 192.611862, -10248.8867, 0.983392298, -9.57031787e-08, 0.181492642, 8.7276355e-08, 1, 5.44169616e-08, -0.181492642, -3.76732068e-08, 0.983392298) },
-        { upper = 2124, mon = "Peanut President", quest = "NutsIslandQuest", qlv = 2, cq = CFrame.new(-2104.17163, 38.1299706, -10194.418, 0.758814394, -1.38604395e-09, 0.651306927, 2.85280208e-08, 1, -3.1108879e-08, -0.651306927, 4.21863646e-08, 0.758814394), cm = CFrame.new(-1876.95959, 192.610947, -10542.2939, 0.0553516336, -2.83836812e-08, 0.998466909, -6.89634405e-10, 1, 2.84654931e-08, -0.998466909, -2.26418861e-09, 0.0553516336) },
-        { upper = 2149, mon = "Ice Cream Chef", quest = "IceCreamIslandQuest", qlv = 1, cq = CFrame.new(-820.404358, 65.8453293, -10965.5654, 0.822534859, 5.24448502e-08, -0.568714678, -2.08336317e-08, 1, 6.20846663e-08, 0.568714678, -3.92184099e-08, 0.822534859), cm = CFrame.new(-821.614075, 208.39537, -10990.7617, -0.870096624, 3.18909272e-08, 0.492881238, -1.8357893e-08, 1, -9.71107568e-08, -0.492881238, -9.35439957e-08, -0.870096624) },
-        { upper = 2199, mon = "Ice Cream Commander", quest = "IceCreamIslandQuest", qlv = 2, cq = CFrame.new(-819.376526, 67.4634171, -10967.2832), cm = CFrame.new(-610.11669921875, 208.26904296875, -11253.686523438) },
-        { upper = 2224, mon = "Cookie Crafter", quest = "CakeQuest1", qlv = 1, cq = CFrame.new(-2020.6068115234375, 37.82400894165039, -12027.80859375), cm = CFrame.new(-2286.684326171875, 146.5656280517578, -12226.8818359375) },
-        { upper = 2249, mon = "Cake Guard", quest = "CakeQuest1", qlv = 2, cq = CFrame.new(-2020.6068115234375, 37.82400894165039, -12027.80859375), cm = CFrame.new(-1817.9747314453125, 209.5632781982422, -12288.9228515625) },
-        { upper = 2274, mon = "Baking Staff", quest = "CakeQuest2", qlv = 1, cq = CFrame.new(-1928.31763, 37.7296638, -12840.626), cm = CFrame.new(-1818.347900390625, 93.41275787353516, -12887.66015625) },
-        { upper = 2299, mon = "Head Baker", quest = "CakeQuest2", qlv = 2, cq = CFrame.new(-1928.31763, 37.7296638, -12840.626), cm = CFrame.new(-2288.795166015625, 106.9419174194336, -12811.111328125) },
-        { upper = 2324, mon = "Cocoa Warrior", quest = "ChocQuest1", qlv = 1, cq = CFrame.new(233.23, 29.88, -12201.23), cm = CFrame.new(-21.55, 80.57, -12352.39) },
-        { upper = 2349, mon = "Chocolate Bar Battler", quest = "ChocQuest1", qlv = 2, cq = CFrame.new(233.23, 29.88, -12201.23), cm = CFrame.new(582.59, 77.19, -12463.16) },
-        { upper = 2374, mon = "Sweet Thief", quest = "ChocQuest2", qlv = 1, cq = CFrame.new(150.51, 30.69, -12774.50), cm = CFrame.new(165.19, 76.06, -12600.84) },
-        { upper = 2399, mon = "Candy Rebel", quest = "ChocQuest2", qlv = 2, cq = CFrame.new(150.51, 30.69, -12774.50), cm = CFrame.new(134.87, 77.25, -12876.55) },
-        { upper = 2424, mon = "Candy Pirate", quest = "CandyQuest1", qlv = 1, cq = CFrame.new(-1150.04, 20.38, -14446.33), cm = CFrame.new(-1310.50, 26.02, -14562.40) },
-        { upper = 2449, mon = "Snow Demon", quest = "CandyQuest1", qlv = 2, cq = nil, cm = nil },
+        { upper = 1999, mon = "Reborn Skeleton", quest = "HauntedQuest1", qlv = 1, cq = CFrame.new(-9479.22, 141.21, 5566.09), cm = CFrame.new(-8817.880859375, 191.16761779785, 6298.6557617188) },
+        { upper = 2024, mon = "Living Zombie", quest = "HauntedQuest1", qlv = 2, cq = CFrame.new(-9479.22, 141.21, 5566.09), cm = CFrame.new(-10125.234375, 183.94705200195, 6242.013671875) },
+        { upper = 2049, mon = "Demonic Soul", quest = "HauntedQuest2", qlv = 1, cq = CFrame.new(-9516.99, 172.02, 6078.46), cm = CFrame.new(-9712.03125, 204.69589233398, 6193.322265625) },
+        { upper = 2074, mon = "Posessed Mummy", quest = "HauntedQuest2", qlv = 2, cq = CFrame.new(-9516.99, 172.02, 6078.46), cm = CFrame.new(-9545.7763671875, 69.619895935059, 6339.5615234375) },
+        { upper = 2099, mon = "Peanut Scout", quest = "NutsIslandQuest", qlv = 1, cq = CFrame.new(-2105.53, 37.25, -10195.51), cm = CFrame.new(-2098.07544, 192.611862, -10248.8867, 0.983392298, -9.57031787e-08, 0.181492642, 8.7276355e-08, 1, 5.44169616e-08, -0.181492642, -3.76732068e-08, 0.983392298) },
+        { upper = 2124, mon = "Peanut President", quest = "NutsIslandQuest", qlv = 2, cq = CFrame.new(-2105.53, 37.25, -10195.51), cm = CFrame.new(-1876.95959, 192.610947, -10542.2939, 0.0553516336, -2.83836812e-08, 0.998466909, -6.89634405e-10, 1, 2.84654931e-08, -0.998466909, -2.26418861e-09, 0.0553516336) },
+        { upper = 2149, mon = "Ice Cream Chef", quest = "IceCreamIslandQuest", qlv = 1, cq = CFrame.new(-819.38, 64.93, -10967.28), cm = CFrame.new(-821.614075, 208.39537, -10990.7617, -0.870096624, 3.18909272e-08, 0.492881238, -1.8357893e-08, 1, -9.71107568e-08, -0.492881238, -9.35439957e-08, -0.870096624) },
+        { upper = 2199, mon = "Ice Cream Commander", quest = "IceCreamIslandQuest", qlv = 2, cq = CFrame.new(-819.38, 64.93, -10967.28), cm = CFrame.new(-610.11669921875, 208.26904296875, -11253.686523438) },
+        { upper = 2224, mon = "Cookie Crafter", quest = "CakeQuest1", qlv = 1, cq = CFrame.new(-2022.30, 36.93, -12030.98), cm = CFrame.new(-2286.684326171875, 146.5656280517578, -12226.8818359375) },
+        { upper = 2249, mon = "Cake Guard", quest = "CakeQuest1", qlv = 2, cq = CFrame.new(-2022.30, 36.93, -12030.98), cm = CFrame.new(-1817.9747314453125, 209.5632781982422, -12288.9228515625) },
+        { upper = 2274, mon = "Baking Staff", quest = "CakeQuest2", qlv = 1, cq = CFrame.new(-1928.32, 37.73, -12840.63), cm = CFrame.new(-1818.347900390625, 93.41275787353516, -12887.66015625) },
+        { upper = 2299, mon = "Head Baker", quest = "CakeQuest2", qlv = 2, cq = CFrame.new(-1928.32, 37.73, -12840.63), cm = CFrame.new(-2288.795166015625, 106.9419174194336, -12811.111328125) },
+        { upper = 2324, mon = "Cocoa Warrior", quest = "ChocQuest1", qlv = 1, cq = CFrame.new(231.75, 23.90, -12200.29), cm = CFrame.new(-21.55, 80.57, -12352.39) },
+        { upper = 2349, mon = "Chocolate Bar Battler", quest = "ChocQuest1", qlv = 2, cq = CFrame.new(231.75, 23.90, -12200.29), cm = CFrame.new(582.59, 77.19, -12463.16) },
+        { upper = 2374, mon = "Sweet Thief", quest = "ChocQuest2", qlv = 1, cq = CFrame.new(151.20, 23.89, -12774.62), cm = CFrame.new(165.19, 76.06, -12600.84) },
+        { upper = 2399, mon = "Candy Rebel", quest = "ChocQuest2", qlv = 2, cq = CFrame.new(151.20, 23.89, -12774.62), cm = CFrame.new(134.87, 77.25, -12876.55) },
+        { upper = 2424, mon = "Candy Pirate", quest = "CandyQuest1", qlv = 1, cq = CFrame.new(-1164.50, 59.27, -14492.62), cm = CFrame.new(-1310.50, 26.02, -14562.40) },
+        { upper = 2449, mon = "Snow Demon", quest = "CandyQuest1", qlv = 2, cq = CFrame.new(-1164.50, 59.27, -14492.62), cm = nil },
         { upper = 2474, mon = "Isle Outlaw", quest = "TikiQuest1", qlv = 1, cq = CFrame.new(-16548.82, 55.61, -172.81), cm = CFrame.new(-16479.90, 226.61, -300.31) },
         { upper = 2499, mon = "Island Boy", quest = "TikiQuest1", qlv = 2, cq = CFrame.new(-16548.82, 55.61, -172.81), cm = CFrame.new(-16849.40, 192.87, -150.79) },
-        { upper = 2524, mon = "Sun-kissed Warrior", quest = "TikiQuest2", qlv = 1, cq = CFrame.new(-16538, 55, 1049), cm = CFrame.new(-16347, 64, 984) },
-        { upper = 2549, mon = "Isle Champion", quest = "TikiQuest2", qlv = 2, cq = CFrame.new(-16541.02, 57.31, 1051.46), cm = CFrame.new(-16602.10, 130.39, 1087.25) },
-        { upper = 2574, mon = "Serpent Hunter", quest = "TikiQuest3", qlv = 1, cq = CFrame.new(-16679.48, 176.75, 1474.40), cm = CFrame.new(-16679.48, 176.75, 1474.40) },
-        { upper = 2599, mon = "Skull Slayer", quest = "TikiQuest3", qlv = 2, cq = CFrame.new(-16759.59, 71.28, 1595.34), cm = CFrame.new(-16759.59, 71.28, 1595.34) },
+        { upper = 2524, mon = "Sun-kissed Warrior", quest = "TikiQuest2", qlv = 1, cq = CFrame.new(-16541.02, 54.77, 1051.46), cm = CFrame.new(-16347, 64, 984) },
+        { upper = 2549, mon = "Isle Champion", quest = "TikiQuest2", qlv = 2, cq = CFrame.new(-16541.02, 54.77, 1051.46), cm = CFrame.new(-16602.10, 130.39, 1087.25) },
+        { upper = 2574, mon = "Serpent Hunter", quest = "TikiQuest3", qlv = 1, cq = CFrame.new(-16665.19, 104.60, 1579.69), cm = CFrame.new(-16679.48, 176.75, 1474.40) },
+        { upper = 2599, mon = "Skull Slayer", quest = "TikiQuest3", qlv = 2, cq = CFrame.new(-16665.19, 104.60, 1579.69), cm = CFrame.new(-16759.59, 71.28, 1595.34) },
         { upper = 2624, mon = "Reef Bandit", quest = "SubmergedQuest1", qlv = 1, cq = CFrame.new(10780.64, -2088.41, 9260.45), cm = CFrame.new(10736.62, -2087.84, 9338.49) },
         { upper = 2649, mon = "Coral Pirate", quest = "SubmergedQuest1", qlv = 2, cq = CFrame.new(10780.64, -2088.41, 9260.45), cm = CFrame.new(10965.10, -2158.88, 9177.26) },
         { upper = 2674, mon = "Sea Chanter", quest = "SubmergedQuest2", qlv = 1, cq = CFrame.new(10883.60, -2086.89, 10034.02), cm = CFrame.new(10621.03, -2087.84, 10102.03) },
@@ -1835,7 +1845,7 @@ local function EnsureIsland(e)
         if hrp.Position.Y > -500 then
             StopTween()
             SetStatus("Submerged: yendo con el NPC del submarino...")
-            local subSpot = Vector3.new(-16269.1016, 29.5177539, 1372.3204)
+            local subSpot = Vector3.new(-16269.41, 23.98, 1371.66)
             -- Si el juego tiene cargado al NPC, ir hasta el
             pcall(function()
                 for _, folder in ipairs({ Workspace:FindFirstChild("NPCs"), ReplicatedStorage:FindFirstChild("NPCs") }) do
@@ -1975,13 +1985,13 @@ local MELEES = {
     { name = "Death Step",      sea = 2, npc = Vector3.new(6356.472, 296.100, -6762.771),  buy = { { "BuyDeathStep" } },     beli = 2500000, frags = 5000,
       pre = { { "Black Leg", 400 } } },
     -- Sea 3
-    { name = "Electric Claw",   sea = 3, npc = Vector3.new(-10368.514, 331.788, -10134.120), buy = { { "BuyElectricClaw" } }, beli = 3000000, frags = 5000,
+    { name = "Electric Claw",   sea = 3, npc = Vector3.new(-10371.47, 330.76, -10131.42), npcs = { Vector3.new(-10371.47, 330.76, -10131.42), Vector3.new(-10368.514, 331.788, -10134.120) }, buy = { { "BuyElectricClaw" } }, beli = 3000000, frags = 5000,
       pre = { { "Electro", 400 } } },
-    { name = "Dragon Talon",    sea = 3, npc = Vector3.new(-9515.372, 142.130, 5535.089),  buy = { { "BuyDragonTalon" } },   beli = 3000000, frags = 5000,
+    { name = "Dragon Talon",    sea = 3, npc = Vector3.new(5661.90, 1210.88, 863.18), npcs = { Vector3.new(5661.90, 1210.88, 863.18), Vector3.new(-9515.372, 142.130, 5535.089) }, buy = { { "BuyDragonTalon" } },   beli = 3000000, frags = 5000,
       pre = { { "Dragon Claw", 400 } } },
     { name = "Godhuman",        sea = 3, npc = Vector3.new(-13774.09, 333.73, -9879.91), npcs = { Vector3.new(-13774.09, 333.73, -9879.91), Vector3.new(-12463.870, 374.910, -7523.770) }, buy = { { "BuyGodhuman" } },     beli = 5000000, frags = 5000,
       pre = { { "Superhuman", 400 }, { "Death Step", 400 }, { "Sharkman Karate", 400 }, { "Electric Claw", 400 }, { "Dragon Talon", 400 } } },
-    { name = "Sanguine Art",    sea = 3, npc = Vector3.new(-16548.800, 12.000, 412.300),   buy = { { "BuySanguineArt" } },   beli = 5000000, frags = 5000,
+    { name = "Sanguine Art",    sea = 3, npc = Vector3.new(-16515.07, 22.81, -188.57), npcs = { Vector3.new(-16515.07, 22.81, -188.57), Vector3.new(-16548.800, 12.000, 412.300) }, buy = { { "BuySanguineArt" } },   beli = 5000000, frags = 5000,
       pre = { { "Black Leg", 400 }, { "Electro", 400 }, { "Fishman Karate", 400 }, { "Dragon Claw", 400 } } },
 }
 -- Nombre real del NPC que vende cada estilo (hay que ir con el, si no la compra falla)
@@ -2385,7 +2395,7 @@ local function KillTargetMob(mob, requireQuestMon)
         if tick() >= nextFruitCheck then
             nextFruitCheck = tick() + 0.5
             local canBuy = (not First_Sea or CoreAbilitiesUnlocked()) and NextBuyCandidate() ~= nil
-            if FruitAvailable() or canBuy then break end
+            if (FruitAvailable() or canBuy) and tick() >= (getgenv().RaidBusyUntil or 0) then break end
         end
         if tick() >= nextEquip then
             nextEquip = tick() + 0.5
@@ -2545,6 +2555,13 @@ local function GetRaidIslands()
     return nil
 end
 
+-- Estilo del Dragon: el juego lo puede llamar "Dragon Breath" o "Dragon Claw"
+local function HasDragonStyle()
+    if HasTool("Dragon Breath") or HasTool("Dragon Claw") then return true end
+    local def = MeleeByName["Dragon Claw"]
+    return def ~= nil and FindMeleeTool(def) ~= nil
+end
+
 local function DoRaidStep()
     local timerVisible = false
     pcall(function()
@@ -2553,7 +2570,8 @@ local function DoRaidStep()
     local raiding = LocalPlayer:GetAttribute("IslandRaiding")
 
     -- Dentro de la raid (Quantum): matar mobs a menos de 500 studs; si no hay, ir a la isla (+80 arriba)
-    if timerVisible and raiding then
+    if timerVisible or raiding then
+        getgenv().RaidBusyUntil = tick() + 8   -- bloquea frutas/compras de estilos mientras dure la raid
         SetStatus(string.format("Flame Raid (Frags: %s/1500)", tostring(LocalPlayer.Data.Fragments.Value)))
         local mobs = {}
         for _, child in ipairs(Workspace.Enemies:GetChildren()) do
@@ -2574,7 +2592,15 @@ local function DoRaidStep()
         return true
     end
 
-    -- Fuera de la raid: chip y boton como antes
+    -- Boton recien presionado: esperar a que arranque (no comprar otro chip)
+    if tick() < (getgenv().RaidStartWaitUntil or 0) then
+        getgenv().RaidBusyUntil = tick() + 3
+        SetStatus("Flame Raid: esperando que arranque...")
+        task.wait(0.5)
+        return true
+    end
+
+    -- Fuera de la raid: chip y boton
     local raidBtn = nil
     pcall(function()
         raidBtn = Workspace.Map.CircleIsland.RaidSummon2.Button.Main
@@ -2583,6 +2609,9 @@ local function DoRaidStep()
     if HasTool("Special Microchip") then
         if raidBtn and raidBtn:FindFirstChild("ClickDetector") then
             fireclickdetector(raidBtn.ClickDetector)
+            getgenv().RaidStartWaitUntil = tick() + 12
+            getgenv().RaidBusyUntil = tick() + 12
+            TPLog("RAID | boton presionado con el chip")
             task.wait(1)
         else
             TweenTo(CFrame.new(-6438, 250, -4501))
@@ -2590,10 +2619,26 @@ local function DoRaidStep()
         return true
     end
 
-    if LocalPlayer.Data.Beli.Value >= 100000 then
-        CommF_:InvokeServer("RaidsNpc", "Check")
-        CommF_:InvokeServer("RaidsNpc", "Select", "Flame")
+    if LocalPlayer.Data.Beli.Value >= 100000 and tick() >= (getgenv().RaidChipTry or 0) then
+        getgenv().RaidChipTry = tick() + 5
+        -- Ir primero con el Mysterious Scientist (el servidor puede validar distancia)
+        local scientist = Vector3.new(-6561.38, 309.29, -4749.14)
+        pcall(function()
+            for _, folder in ipairs({ Workspace:FindFirstChild("NPCs"), ReplicatedStorage:FindFirstChild("NPCs") }) do
+                local n = folder and folder:FindFirstChild("Mysterious Scientist")
+                local part = n and (n:FindFirstChild("HumanoidRootPart") or n.PrimaryPart or n:FindFirstChildWhichIsA("BasePart"))
+                if part then scientist = part.Position break end
+            end
+        end)
+        local h = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+        if h and (h.Position - scientist).Magnitude > 20 then
+            SetStatus("Flame Raid: yendo con Mysterious Scientist...")
+            TweenTo(CFrame.new(scientist + Vector3.new(0, 3, 4)))
+        end
         SetStatus("Comprando chip de Flame Raid...")
+        local okC, resC = pcall(function() return CommF_:InvokeServer("RaidsNpc", "Check") end)
+        local okS, resS = pcall(function() return CommF_:InvokeServer("RaidsNpc", "Select", "Flame") end)
+        TPLog("RAID | compra chip | check=" .. tostring(resC) .. " select=" .. tostring(resS))
         task.wait(1)
         if HasTool("Special Microchip") then
             return true
@@ -2772,16 +2817,21 @@ local function FarmCurrentQuest()
         local okQ, resQ = pcall(function() return CommF_:InvokeServer("StartQuest", NameQuest, QuestLv) end)
         TPLog("STARTQUEST " .. tostring(NameQuest) .. ":" .. tostring(QuestLv) .. " ok=" .. tostring(okQ) .. " res=" .. tostring(resQ))
         getgenv().TakenQuestKey = tostring(NameQuest) .. ":" .. tostring(QuestLv)
+        getgenv().QuestCacheT = 0
         task.wait(0.3)
 
-        for _ = 1, 10 do
+        -- Verificar que la mision aparezca de verdad (hasta 3 s)
+        for _ = 1, 30 do
+            getgenv().QuestCacheT = 0
             if HasQuestActive(NameMon) then break end
             task.wait(0.1)
         end
         if not HasQuestActive(NameMon) then
             CommF_:InvokeServer("StartQuest", NameQuest, QuestLv)
             getgenv().TakenQuestKey = tostring(NameQuest) .. ":" .. tostring(QuestLv)
-            task.wait(0.5)
+            getgenv().QuestCacheT = 0
+            task.wait(1)
+            getgenv().QuestCacheT = 0
             if not HasQuestActive(NameMon) then
                 SetStatus("No detecto la mision: " .. tostring(NameQuest) .. " | titulo: " .. tostring(getgenv().LastQuestTitle))
                 return
@@ -2935,7 +2985,7 @@ task.spawn(function()
         local ok, err = pcall(function()
             DetectSea()
             -- 1. Recolectar frutas spawneadas o tiradas SIEMPRE activo
-            if CollectSpawnedFruit() then return end
+            if tick() >= (getgenv().RaidBusyUntil or 0) and CollectSpawnedFruit() then return end
 
             local lv    = LocalPlayer.Data.Level.Value
             local frags = LocalPlayer.Data.Fragments.Value
@@ -2951,15 +3001,23 @@ task.spawn(function()
                     FarmCurrentQuest()
                 end
             elseif Second_Sea then
+                -- Raid en curso: no interrumpir (ni frutas ni compras de estilos)
+                if tick() < (getgenv().RaidBusyUntil or 0) and not HasDragonStyle() then
+                    if DoRaidStep() then return end
+                end
+
                 -- Estilos de pelea apenas tengas dinero/frags y maestria lista
                 if MaybeBuyMelees() then return end
 
-                if lv >= 1200 and not HasTool("Dragon Breath") then
+                if lv >= 1200 and not HasDragonStyle() then
                     if frags >= 1500 then
-                        SetStatus("Comprando Dragon Breath...")
-                        CommF_:InvokeServer("BlackbeardReward", "DragonClaw", "1")
-                        CommF_:InvokeServer("BlackbeardReward", "DragonClaw", "2")
-                        task.wait(0.5)
+                        -- El Dragon se compra yendo con Sabi (GoBuyMelee vuela al NPC antes de comprar)
+                        if tick() >= (getgenv().DragonBuyNext or 0) then
+                            getgenv().DragonBuyNext = tick() + 30
+                            SetStatus("Yendo con Sabi para comprar el Dragon...")
+                            GoBuyMelee(MeleeByName["Dragon Claw"])
+                            return
+                        end
                     else
                         if DoRaidStep() then
                             return
@@ -2967,7 +3025,7 @@ task.spawn(function()
                     end
                 end
 
-                if lv >= 1500 and HasTool("Dragon Breath") then
+                if lv >= 1500 and HasDragonStyle() then
                     if HandleSea2ToSea3() == false then
                         FarmCurrentQuest()
                     end
