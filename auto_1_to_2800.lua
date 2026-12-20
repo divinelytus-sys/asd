@@ -921,113 +921,101 @@ local function QuantumBringEnemies(targetMob, anchorCF)
     end)
 end
 
--- Quantum FastAttack (RE/RegisterAttack + RE/RegisterHit multi-target)
--- Ritmo de golpes que sube y baja: 0.2 -> 0.3 -> 0.4 -> 0.3 -> 0.2 -> ... (se repite)
+-- Ataque rapido multiobjetivo (RE/RegisterAttack + RE/RegisterHit).
+-- Alterna el intervalo entre golpes: 0.2 -> 0.3 -> 0.4 -> 0.3 -> 0.2 ...
 local ATTACK_PATTERN = { 0.2, 0.3, 0.4, 0.3 }
-local AttackIdx = 1
-local ATTACK_INTERVAL = ATTACK_PATTERN[1]   -- segundos hasta el siguiente golpe
-local LastAttackTick = 0
--- Quantum FastAttack (RE/RegisterAttack + RE/RegisterHit multi-target)
-local ATTACK_PATTERN = { 0.2, 0.3, 0.4, 0.3 }
-local AttackIdx = 1
-local ATTACK_INTERVAL = ATTACK_PATTERN[1]
-local LastAttackTick = 0
-local LastAttackErrLog = 0
-
-local function DebugAttack(msg)
-    if tick() - LastAttackErrLog > 5 then
-        LastAttackErrLog = tick()
-        LogError("ERR FastAttack: " .. tostring(msg))
-    end
-end
+local attackPatternIndex = 1
+local attackInterval = ATTACK_PATTERN[1]
+local lastAttackTick = 0
 
 local function QuantumFastAttack(primaryMob)
-    if tick() - LastAttackTick < ATTACK_INTERVAL then return end
+    -- Limita la frecuencia segun el intervalo actual.
+    if tick() - lastAttackTick < attackInterval then
+        return
+    end
 
-    local ok, err = pcall(function()
-        local char = LocalPlayer.Character
-        local hrp = char and char:FindFirstChild("HumanoidRootPart")
-        local tool = char and char:FindFirstChildOfClass("Tool")
-        if not hrp then
-            DebugAttack("sin HumanoidRootPart")
+    lastAttackTick = tick()
+    attackPatternIndex = attackPatternIndex % #ATTACK_PATTERN + 1
+    attackInterval = ATTACK_PATTERN[attackPatternIndex]
+
+    pcall(function()
+        local character = LocalPlayer.Character
+        local rootPart = character and character:FindFirstChild("HumanoidRootPart")
+        local equippedTool = character and character:FindFirstChildOfClass("Tool")
+
+        if not rootPart or not equippedTool then
             return
         end
-        if not tool then
-            EquipWeapon(GetMeleeStyle())
-            tool = char:FindFirstChildOfClass("Tool")
-            if not tool then
-                DebugAttack("sin Tool equipada")
-                return
-            end
-        end
 
-        local net = ReplicatedStorage:FindFirstChild("Modules") and ReplicatedStorage.Modules:FindFirstChild("Net")
+        -- Los remotes solo existen despues de cargar los modulos del juego.
+        local modules = ReplicatedStorage:FindFirstChild("Modules")
+        local net = modules and modules:FindFirstChild("Net")
         if not net then
-            DebugAttack("no existe ReplicatedStorage.Modules.Net")
             return
         end
 
-        local regAttack = net:FindFirstChild("RE/RegisterAttack")
-        local regHit    = net:FindFirstChild("RE/RegisterHit")
-        if not regAttack or not regHit then
-            DebugAttack("faltan remotes: RegisterAttack=" .. tostring(regAttack ~= nil) .. " RegisterHit=" .. tostring(regHit ~= nil))
+        local registerAttack = net:FindFirstChild("RE/RegisterAttack")
+        local registerHit = net:FindFirstChild("RE/RegisterHit")
+        if not registerAttack or not registerHit then
             return
         end
 
+        -- Reune enemigos vivos y cercanos (65 studs) para un solo golpe.
         local hitTargets = {}
-        local mainPart = nil
-        local enemies = Workspace:FindFirstChild("Enemies")
-        if not enemies then
-            DebugAttack("no existe Workspace.Enemies")
-            return
-        end
+        local mainTargetPart = nil
 
-        for _, mob in ipairs(enemies:GetChildren()) do
-            local mHum = mob:FindFirstChildOfClass("Humanoid")
-            local mhrp = mob:FindFirstChild("HumanoidRootPart")
-            if mHum and mHum.Health > 0 and mhrp then
-                if (mhrp.Position - hrp.Position).Magnitude <= 65 then
-                    local part = mob:FindFirstChild("Head") or mhrp
-                    table.insert(hitTargets, { mob, part })
-                    if mob == primaryMob or not mainPart then
-                        mainPart = part
+        for _, mob in ipairs(Workspace.Enemies:GetChildren()) do
+            local humanoid = mob:FindFirstChild("Humanoid")
+            local mobRootPart = mob:FindFirstChild("HumanoidRootPart")
+
+            if humanoid and humanoid.Health > 0 and mobRootPart then
+                local distance = (mobRootPart.Position - rootPart.Position).Magnitude
+                if distance <= 65 then
+                    local targetPart = mob:FindFirstChild("Head") or mobRootPart
+                    table.insert(hitTargets, { mob, targetPart })
+
+                    if mob == primaryMob or not mainTargetPart then
+                        mainTargetPart = targetPart
                     end
                 end
             end
         end
 
-        if not mainPart or #hitTargets == 0 then
-            return
-        end
+        -- Registra el ataque y el impacto solo con armas cuerpo a cuerpo o espadas.
+        local isMeleeOrSword =
+            equippedTool.ToolTip == "Melee"
+            or equippedTool.ToolTip == "Sword"
 
-        -- Actualiza el ritmo solo cuando realmente se va a lanzar el ataque
-        LastAttackTick = tick()
-        AttackIdx = AttackIdx % #ATTACK_PATTERN + 1
-        ATTACK_INTERVAL = ATTACK_PATTERN[AttackIdx]
+        if mainTargetPart and #hitTargets > 0 and isMeleeOrSword then
+            registerAttack:FireServer(FastAttackDelay)
 
-        -- Permite Melee, Sword o herramientas sin ToolTip definido
-        local tip = tool.ToolTip
-        if tip == "Melee" or tip == "Sword" or tip == "" or tip == nil then
-            regAttack:FireServer(FastAttackDelay)
-            local coStr = tostring(coroutine.running())
-            local token = tostring(LocalPlayer.UserId):sub(2, 4) .. coStr:sub(math.max(1, #coStr - 4))
-            regHit:FireServer(mainPart, hitTargets, nil, nil, token)
+            local attackToken =
+                tostring(LocalPlayer.UserId):sub(2, 4)
+                .. tostring(coroutine.running()):sub(11, 15)
 
-            if tool:FindFirstChild("LeftClickRemote") then
-                pcall(function() tool.LeftClickRemote:FireServer(Vector3.new(0, -1, 0), 1) end)
+            registerHit:FireServer(
+                mainTargetPart,
+                hitTargets,
+                nil,
+                nil,
+                attackToken
+            )
+
+            -- Complementa el golpe remoto con el clic propio del arma, si existe.
+            local leftClickRemote = equippedTool:FindFirstChild("LeftClickRemote")
+            if leftClickRemote then
+                pcall(function()
+                    leftClickRemote:FireServer(Vector3.new(0, -1, 0), 1)
+                end)
             end
-            pcall(function() tool:Activate() end)
-        else
-            -- Respaldo si tiene un ToolTip distinto (ej. fruta equipada por error)
-            pcall(function() tool:Activate() end)
-            DebugAttack("ToolTip inesperado: " .. tostring(tip) .. " (" .. tool.Name .. ")")
+
+            pcall(function()
+                equippedTool:Activate()
+            end)
         end
     end)
-
-    if not ok then
-        DebugAttack("excepcion: " .. tostring(err))
-    end
 end
+
 --====================================================================
 -- 4. STATS, HAKI, MOVILIDAD Y AUTO GIRAR / ALMACENAR FRUTAS (QUANTUM)
 --====================================================================
@@ -1523,46 +1511,72 @@ local function CloudBroken(c, snap)
     return false
 end
 
--- Golpe "real": el cliente del juego es quien dispara RegisterAttack/RegisterHit.
--- Miramos a la nube, apuntamos la camara y mandamos un clic izquierdo de verdad.
+-- Golpe dirigido a una nube (ataque secundario usado en viajes o pruebas de cielo).
+-- Apunta la camara y envia el clic izquierdo; los remotes son opcionales.
 local VirtualInputManager = game:GetService("VirtualInputManager")
-local CLOUD_STAND_DIST = 5       -- studs de distancia horizontal a la nube al golpear
-local CLOUD_USE_REMOTE = false   -- true = ademas dispara el remote a mano (ya vimos que solo no funciona)
+local CLOUD_STAND_DIST = 5
+local CLOUD_USE_REMOTE = false
 
 local function ClickCloud(cloud, combo)
-    local char = LocalPlayer.Character
-    local hrp = char and char:FindFirstChild("HumanoidRootPart")
-    local cam = Workspace.CurrentCamera
-    if not hrp or not cam or not cloud.Parent then return end
+    local character = LocalPlayer.Character
+    local rootPart = character and character:FindFirstChild("HumanoidRootPart")
+    local camera = Workspace.CurrentCamera
+
+    if not rootPart or not camera or not cloud.Parent then
+        return
+    end
 
     -- Mirar hacia la nube (solo rotacion, sin moverse)
-    local flat = Vector3.new(cloud.Position.X, hrp.Position.Y, cloud.Position.Z)
-    if (flat - hrp.Position).Magnitude > 0.5 then
-        hrp.CFrame = CFrame.lookAt(hrp.Position, flat)
+    local flatPosition = Vector3.new(
+        cloud.Position.X,
+        rootPart.Position.Y,
+        cloud.Position.Z
+    )
+
+    if (flatPosition - rootPart.Position).Magnitude > 0.5 then
+        rootPart.CFrame = CFrame.lookAt(rootPart.Position, flatPosition)
     end
+
     -- Camara apuntando a la nube
-    cam.CameraType = Enum.CameraType.Scriptable
-    cam.CFrame = CFrame.lookAt(hrp.Position + Vector3.new(0, 4, 0) - hrp.CFrame.LookVector * 10, cloud.Position)
+    camera.CameraType = Enum.CameraType.Scriptable
+    camera.CFrame = CFrame.lookAt(
+        rootPart.Position + Vector3.new(0, 4, 0) - rootPart.CFrame.LookVector * 10,
+        cloud.Position
+    )
 
-    local v, onScreen = cam:WorldToViewportPoint(cloud.Position)
-    local x = onScreen and v.X or cam.ViewportSize.X / 2
-    local y = onScreen and v.Y or cam.ViewportSize.Y / 2
+    local viewportPoint, onScreen = camera:WorldToViewportPoint(cloud.Position)
+    local screenX = onScreen and viewportPoint.X or camera.ViewportSize.X / 2
+    local screenY = onScreen and viewportPoint.Y or camera.ViewportSize.Y / 2
 
     pcall(function()
-        VirtualInputManager:SendMouseButtonEvent(x, y, 0, true, game, 0)
+        VirtualInputManager:SendMouseButtonEvent(screenX, screenY, 0, true, game, 0)
         task.wait(0.05)
-        VirtualInputManager:SendMouseButtonEvent(x, y, 0, false, game, 0)
+        VirtualInputManager:SendMouseButtonEvent(screenX, screenY, 0, false, game, 0)
     end)
+
     pcall(function()
-        local tool = char:FindFirstChildOfClass("Tool")
-        if tool then tool:Activate() end
+        local equippedTool = character:FindFirstChildOfClass("Tool")
+        if equippedTool then
+            equippedTool:Activate()
+        end
     end)
 
     if CLOUD_USE_REMOTE then
         pcall(function()
-            local net = ReplicatedStorage.Modules.Net
-            net["RE/RegisterAttack"]:FireServer(combo == 4 and 1 or 0.5, combo)
-            net["RE/RegisterHit"]:FireServer(cloud)
+            local modules = ReplicatedStorage:FindFirstChild("Modules")
+            local net = modules and modules:FindFirstChild("Net")
+            if not net then
+                return
+            end
+
+            local registerAttack = net:FindFirstChild("RE/RegisterAttack")
+            local registerHit = net:FindFirstChild("RE/RegisterHit")
+            if not registerAttack or not registerHit then
+                return
+            end
+
+            registerAttack:FireServer(combo == 4 and 1 or 0.5, combo)
+            registerHit:FireServer(cloud)
         end)
     end
 end
