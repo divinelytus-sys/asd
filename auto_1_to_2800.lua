@@ -863,14 +863,21 @@ end
 local function HasQuestActive(nameMon)
     local title = QuestWindowTitle()
     getgenv().LastQuestTitle = title or "(sin ventana de mision)"
-    if not title then
-        getgenv().TakenQuestKey = nil
-        return false
-    end
-    -- Hay ventana de mision = hay mision. Solo se rechaza si el script
-    -- sabe que tomo OTRA distinta (ej. subio de nivel y toca la siguiente).
     local key = tostring(NameQuest) .. ":" .. tostring(QuestLv)
     local taken = getgenv().TakenQuestKey
+
+    if not title then
+        -- Algunas cuentas/servidores no exponen la ventana de mision aunque
+        -- StartQuest haya sido aceptado. Mantener la clave local evita repetir
+        -- el intento y permite continuar con el ataque y el farm.
+        if taken == key then
+            return true
+        end
+        return false
+    end
+
+    -- Hay ventana de mision = hay mision. Solo se rechaza si el script
+    -- sabe que tomo OTRA distinta (ej. subio de nivel y toca la siguiente).
     if taken and taken ~= key then return false end
     return true
 end
