@@ -58,6 +58,23 @@ local FastAttackDelay = 0
 local MAX_LEVEL       = 2800
 
 --====================================================================
+-- AJUSTES DEL MODO RAPIDO A SEA 3 (lo unico que normalmente tocas)
+--====================================================================
+local CFG = {
+    -- true  = NO hace raid de fragmentos ni compra Dragon: sigue farmeando y viaja a Sea 3 al llegar a Lv 1500
+    -- false = hace la Flame Raid (logica nueva) hasta juntar 1500 frags y compra Dragon antes de Sea 3
+    SKIP_FRAGMENTS = true,
+
+    -- Codigos 2x EXP: un solo pool para todos los Seas (ya no se parte por mitades)
+    EXP_SEA1_CODES = 0,    -- cuantos codigos gastar ya en Sea 1 (0 = guardarlos para Sea 2)
+    EXP_SEA3_RESERVE = 0,  -- cuantos codigos dejar para Sea 3 (0 = gastar todo en Sea 2 primero)
+    EXP_CODE_MINUTES = 15, -- duracion que se asume por codigo si el juego no deja ver el 2x
+    EXP_REDEEM_ALL_AT_ONCE = false, -- true = canjea todos seguidos (solo si en tu juego el tiempo se ACUMULA)
+
+    RAID_NAME = "Flame",
+}
+
+--====================================================================
 -- 0. FAST FLAGS Y OPTIMIZACION DE RENDIMIENTO
 --====================================================================
 task.spawn(function()
@@ -206,6 +223,9 @@ local function HasDoubleXP()
         local d = data and data:FindFirstChild("DoubleXP")
         if d and tonumber(d.Value) and tonumber(d.Value) > 0 then
             return true
+        end
+        if os.time() < (getgenv().Exp2xEpoch or 0) then
+            return true   -- temporizador propio del ultimo codigo canjeado
         end
         return false
     end)
@@ -652,26 +672,7 @@ task.spawn(function()
     end
 end)
 
--- Canje inteligente de codigos 2x EXP (mitad Sea 2, mitad Sea 3)
-task.spawn(function()
-    local half = math.floor(#EXP_CODES / 2)
-    local sea2Idx = 1
-    local sea3Idx = half + 1
-    while IsActive() and task.wait(5) do
-        pcall(function()
-            DetectSea()
-            if First_Sea then return end
-            if HasDoubleXP() then return end
-            if Second_Sea and sea2Idx <= half then
-                RedeemCode(EXP_CODES[sea2Idx])
-                sea2Idx += 1
-            elseif Third_Sea and sea3Idx <= #EXP_CODES then
-                RedeemCode(EXP_CODES[sea3Idx])
-                sea3Idx += 1
-            end
-        end)
-    end
-end)
+-- (El canje de codigos 2x EXP esta mas abajo, despues de TPLog)
 
 --====================================================================
 -- 3. UTILIDADES QUANTUM: ANTI-AFK, NOCLIP, TWEEN, BRING, FAST ATTACK
@@ -755,6 +756,119 @@ getgenv().TPSummary = function()
 end
 
 local function V3(v) return string.format("(%.0f,%.0f,%.0f)", v.X, v.Y, v.Z) end
+
+--====================================================================
+-- 2b. CODIGOS 2x EXP (pool unico) + REGISTRO DE TIEMPOS POR SEA
+--====================================================================
+local SAFE_NAME = string.gsub(LocalPlayer.Name, "[^%w_%-]", "_")
+local EXP_STATE_FILE = "Exp2x_" .. SAFE_NAME .. ".txt"
+local ExpUsed = {}
+
+pcall(function()
+    if isfile and readfile and isfile(EXP_STATE_FILE) then
+        for line in string.gmatch(readfile(EXP_STATE_FILE), "[^\n]+") do
+            local k, v = string.match(line, "^(%w+)=(.+)$")
+            if k == "untilT" then getgenv().Exp2xEpoch = tonumber(v) or 0
+            elseif k == "used" then ExpUsed[v] = true end
+        end
+    end
+end)
+
+local function SaveExpState()
+    pcall(function()
+        if not writefile then return end
+        local lines = { "untilT=" .. tostring(getgenv().Exp2xEpoch or 0) }
+        for code in pairs(ExpUsed) do table.insert(lines, "used=" .. code) end
+        writefile(EXP_STATE_FILE, table.concat(lines, "\n") .. "\n")
+    end)
+end
+
+local function RedeemExpCode(code)
+    local ok, res = pcall(function()
+        local redeem = ReplicatedStorage.Remotes:FindFirstChild("Redeem")
+        if redeem then return redeem:InvokeServer(code) end
+        return CommF_:InvokeServer("EnterCode", code)
+    end)
+    TPLog("2xEXP | codigo " .. code .. " | ok=" .. tostring(ok) .. " | respuesta=" .. tostring(res))
+    if not ok or res == false then return false end
+    if type(res) == "string" then
+        local s = string.lower(res)
+        for _, bad in ipairs({ "invalid", "already", "expired", "sorry", "wrong", "error", "not valid" }) do
+            if string.find(s, bad, 1, true) then return false end
+        end
+    end
+    return true
+end
+
+task.spawn(function()
+    while IsActive() and task.wait(5) do
+        pcall(function()
+            DetectSea()
+            local total, usedCount = #EXP_CODES, 0
+            for _ in pairs(ExpUsed) do usedCount += 1 end
+            local allowed
+            if First_Sea then allowed = CFG.EXP_SEA1_CODES
+            elseif Second_Sea then allowed = total - CFG.EXP_SEA3_RESERVE
+            else allowed = total end
+            if usedCount >= allowed then return end
+
+            if CFG.EXP_REDEEM_ALL_AT_ONCE then
+                for _, code in ipairs(EXP_CODES) do
+                    if usedCount >= allowed then break end
+                    if not ExpUsed[code] then
+                        ExpUsed[code] = true
+                        usedCount += 1
+                        if RedeemExpCode(code) then
+                            getgenv().Exp2xEpoch = math.max(os.time(), getgenv().Exp2xEpoch or 0) + CFG.EXP_CODE_MINUTES * 60
+                        end
+                        SaveExpState()
+                        task.wait(0.5)
+                    end
+                end
+                return
+            end
+
+            if HasDoubleXP() then return end   -- todavia hay 2x activo: no gastar otro codigo
+            for _, code in ipairs(EXP_CODES) do
+                if not ExpUsed[code] then
+                    ExpUsed[code] = true
+                    if RedeemExpCode(code) then
+                        getgenv().Exp2xEpoch = os.time() + CFG.EXP_CODE_MINUTES * 60
+                    end
+                    SaveExpState()
+                    break
+                end
+            end
+        end)
+    end
+end)
+
+-- Tiempos por hito (TiempoSeas_<cuenta>.txt): para saber si cumples 4 h Sea 1 / 5-8 h Sea 2 / <16 h total
+local TIME_FILE = "TiempoSeas_" .. SAFE_NAME .. ".txt"
+local StartEpoch
+pcall(function()
+    if isfile and readfile and isfile(TIME_FILE) then
+        StartEpoch = tonumber(string.match(readfile(TIME_FILE), "START=(%d+)"))
+    end
+    if not StartEpoch then
+        StartEpoch = os.time()
+        if writefile then writefile(TIME_FILE, "START=" .. StartEpoch .. "\n") end
+    end
+end)
+StartEpoch = StartEpoch or os.time()
+
+local MilestoneDone = {}
+local function Milestone(tag)
+    if MilestoneDone[tag] then return end
+    MilestoneDone[tag] = true
+    pcall(function()
+        if not (writefile and readfile and isfile) then return end
+        local txt = isfile(TIME_FILE) and readfile(TIME_FILE) or ""
+        if string.find(txt, tag, 1, true) then return end
+        local el = os.time() - StartEpoch
+        writefile(TIME_FILE, txt .. string.format("[+%02d:%02d:%02d] %s\n", el // 3600, (el % 3600) // 60, el % 60, tag))
+    end)
+end
 
 local function TweenTo(targetCFrame)
     local char = LocalPlayer.Character
@@ -2360,7 +2474,15 @@ local function FruitAvailable()
     return FindWorldFruit(hrp) ~= nil
 end
 
-local function KillTargetMob(mob, requireQuestMon)
+-- Raid en curso: temporizador visible o atributo IslandRaiding (como Banana / Quantum)
+getgenv().RaidIgnore = getgenv().RaidIgnore or setmetatable({}, { __mode = "k" })
+local function InRaidNow()
+    local vis = false
+    pcall(function() vis = LocalPlayer.PlayerGui.Main.TopHUDList.RaidTimer.Visible end)
+    return (vis or LocalPlayer:GetAttribute("IslandRaiding")) and true or false
+end
+
+local function KillTargetMob(mob, requireQuestMon, raidMode)
     if not mob or not mob:FindFirstChild("Humanoid") or not mob:FindFirstChild("HumanoidRootPart") then return end
 
     -- Posicion de farmeo (Quantum): encima del mob, PosY limitado a 5-25, +0.5 en Z
@@ -2385,6 +2507,7 @@ local function KillTargetMob(mob, requireQuestMon)
     end
 
     local nextFruitCheck, nextEquip = 0, 0
+    local lastHp, lastHpChange, nextRaidCheck = mob.Humanoid.Health, tick(), 0
     EquipWeapon(GetMeleeStyle())
     while IsActive() and mob.Parent and mob.Humanoid.Health > 0
           and (not requireQuestMon or HasQuestActive(requireQuestMon))
@@ -2392,7 +2515,22 @@ local function KillTargetMob(mob, requireQuestMon)
           and LocalPlayer.Character.Humanoid.Health > 0 do
         task.wait()
         -- Prioridad: fruta suelta o compra lista (solo si las habilidades base estan listas en Sea 1)
-        if tick() >= nextFruitCheck then
+        if raidMode then
+            -- En raid nada interrumpe: ni frutas ni compras. Se refresca el bloqueo en cada vuelta.
+            getgenv().RaidBusyUntil = tick() + 15
+            local hp = mob.Humanoid.Health
+            if hp ~= lastHp then
+                lastHp, lastHpChange = hp, tick()
+            elseif tick() - lastHpChange > 6 then
+                getgenv().RaidIgnore[mob] = tick() + 20   -- mob atascado/inalcanzable: pasar al siguiente
+                break
+            end
+            if tick() >= nextRaidCheck then
+                nextRaidCheck = tick() + 1
+                if not InRaidNow() then break end
+            end
+        end
+        if not raidMode and tick() >= nextFruitCheck then
             nextFruitCheck = tick() + 0.5
             local canBuy = (not First_Sea or CoreAbilitiesUnlocked()) and NextBuyCandidate() ~= nil
             if (FruitAvailable() or canBuy) and tick() >= (getgenv().RaidBusyUntil or 0) then break end
@@ -2562,66 +2700,78 @@ local function HasDragonStyle()
     return def ~= nil and FindMeleeTool(def) ~= nil
 end
 
-local function DoRaidStep()
-    local timerVisible = false
-    pcall(function()
-        timerVisible = LocalPlayer.PlayerGui.Main.TopHUDList.RaidTimer.Visible
-    end)
-    local raiding = LocalPlayer:GetAttribute("IslandRaiding")
-
-    -- Dentro de la raid (Quantum): matar mobs a menos de 500 studs; si no hay, ir a la isla (+80 arriba)
-    if timerVisible or raiding then
-        getgenv().RaidBusyUntil = tick() + 8   -- bloquea frutas/compras de estilos mientras dure la raid
-        SetStatus(string.format("Flame Raid (Frags: %s/1500)", tostring(LocalPlayer.Data.Fragments.Value)))
-        local mobs = {}
-        for _, child in ipairs(Workspace.Enemies:GetChildren()) do
-            if child:FindFirstChild("Humanoid") and child:FindFirstChild("HumanoidRootPart")
-               and child.Humanoid.Health > 0
-               and LocalPlayer:DistanceFromCharacter(child.HumanoidRootPart.Position) < 500 then
-                table.insert(mobs, child)
-            end
+local function NearestRaidMob(maxDist)
+    local char = LocalPlayer.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    if not hrp then return nil end
+    local best, bestD = nil, math.huge
+    for _, m in ipairs(Workspace.Enemies:GetChildren()) do
+        local h = m:FindFirstChild("Humanoid")
+        local r = m:FindFirstChild("HumanoidRootPart")
+        local ign = getgenv().RaidIgnore[m]
+        if h and r and h.Health > 0 and not (ign and ign > tick()) then
+            local d = (r.Position - hrp.Position).Magnitude
+            if d <= maxDist and d < bestD then best, bestD = m, d end
         end
-        if #mobs > 0 then
-            KillTargetMob(mobs[1])
+    end
+    return best
+end
+
+-- Flotar quieto (sin esto el personaje atraviesa la isla por el noclip)
+local function RaidHover()
+    local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+    if hrp and not hrp:FindFirstChild("BodyClip") then
+        local bv = Instance.new("BodyVelocity")
+        bv.Name = "BodyClip"
+        bv.MaxForce = Vector3.new(1e9, 1e9, 1e9)
+        bv.Velocity = Vector3.zero
+        bv.Parent = hrp
+    end
+end
+
+-- Pelea completa de la raid (logica de Banana: mob mas cercano <500; si no hay, ir a la ultima isla +60)
+-- Es un bucle bloqueante: mientras dure la raid NO entra nada mas (ni frutas ni compras de estilos).
+local function RunRaid()
+    local started, idleSince = tick(), nil
+    while IsActive() and InRaidNow() and tick() - started < 900 do
+        getgenv().RaidBusyUntil = tick() + 15
+        local char = LocalPlayer.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if not hum or hum.Health <= 0 then break end
+        SetStatus(string.format("Flame Raid en curso (Frags: %s)", tostring(LocalPlayer.Data.Fragments.Value)))
+        local mob = NearestRaidMob(500)
+        if mob then
+            idleSince = nil
+            KillTargetMob(mob, nil, true)
         else
             local island = GetRaidIslands()
             if island then
-                TweenTo(CFrame.new(island.Position + Vector3.new(0, 80, 0)))
+                local hrp = char:FindFirstChild("HumanoidRootPart")
+                local goal = island.Position + Vector3.new(0, 60, 0)
+                if hrp and (hrp.Position - goal).Magnitude > 15 then
+                    TweenTo(CFrame.new(goal))
+                end
+                RaidHover()
             end
+            idleSince = idleSince or tick()
+            if tick() - idleSince > 40 then
+                TPLog("RAID | 40 s sin mobs ni isla: salgo del bucle de raid")
+                break
+            end
+            task.wait(0.2)
         end
-        return true
     end
+    getgenv().RaidBusyUntil = tick() + 3
+end
 
-    -- Boton recien presionado: esperar a que arranque (no comprar otro chip)
-    if tick() < (getgenv().RaidStartWaitUntil or 0) then
-        getgenv().RaidBusyUntil = tick() + 3
-        SetStatus("Flame Raid: esperando que arranque...")
-        task.wait(0.5)
-        return true
-    end
+local function RaidButtonPart()
+    local ok, btn = pcall(function() return Workspace.Map.CircleIsland.RaidSummon2.Button.Main end)
+    if ok and btn and btn:FindFirstChild("ClickDetector") then return btn end
+    return nil
+end
 
-    -- Fuera de la raid: chip y boton
-    local raidBtn = nil
-    pcall(function()
-        raidBtn = Workspace.Map.CircleIsland.RaidSummon2.Button.Main
-    end)
-
-    if HasTool("Special Microchip") then
-        if raidBtn and raidBtn:FindFirstChild("ClickDetector") then
-            fireclickdetector(raidBtn.ClickDetector)
-            getgenv().RaidStartWaitUntil = tick() + 12
-            getgenv().RaidBusyUntil = tick() + 12
-            TPLog("RAID | boton presionado con el chip")
-            task.wait(1)
-        else
-            TweenTo(CFrame.new(-6438, 250, -4501))
-        end
-        return true
-    end
-
-    if LocalPlayer.Data.Beli.Value >= 100000 and tick() >= (getgenv().RaidChipTry or 0) then
-        getgenv().RaidChipTry = tick() + 5
-        -- Ir primero con el Mysterious Scientist (el servidor puede validar distancia)
+local function BuyRaidChip(goToScientist)
+    if goToScientist then
         local scientist = Vector3.new(-6561.38, 309.29, -4749.14)
         pcall(function()
             for _, folder in ipairs({ Workspace:FindFirstChild("NPCs"), ReplicatedStorage:FindFirstChild("NPCs") }) do
@@ -2635,13 +2785,76 @@ local function DoRaidStep()
             SetStatus("Flame Raid: yendo con Mysterious Scientist...")
             TweenTo(CFrame.new(scientist + Vector3.new(0, 3, 4)))
         end
+    end
+    local okC, resC = pcall(function() return CommF_:InvokeServer("RaidsNpc", "Check") end)
+    local okS, resS = pcall(function() return CommF_:InvokeServer("RaidsNpc", "Select", CFG.RAID_NAME) end)
+    TPLog("RAID | compra chip " .. (goToScientist and "(cerca del NPC)" or "(desde lejos)")
+        .. " | check=" .. tostring(resC) .. " select=" .. tostring(resS))
+    task.wait(1)
+    return HasTool("Special Microchip") and true or false
+end
+
+-- Devuelve true si "se hizo algo de raid" este ciclo (el bucle principal no hace nada mas)
+local function DoRaidStep()
+    if InRaidNow() then
+        RunRaid()
+        return true
+    end
+
+    -- Boton recien presionado: dar unos segundos a que arranque
+    if tick() < (getgenv().RaidStartWaitUntil or 0) then
+        getgenv().RaidBusyUntil = tick() + 3
+        SetStatus("Flame Raid: esperando que arranque...")
+        task.wait(0.5)
+        return true
+    end
+
+    -- Con chip: activar la raid (desde cualquier lugar; si no arranca, ir al boton)
+    if HasTool("Special Microchip") then
+        getgenv().RaidBusyUntil = tick() + 12
+        local btn = RaidButtonPart()
+        if btn then
+            if (getgenv().RaidFarPress or 0) < 2 then
+                SetStatus("Flame Raid: activando la raid desde aqui...")
+                pcall(fireclickdetector, btn.ClickDetector)
+                local t0 = tick()
+                repeat task.wait(0.25) until InRaidNow() or tick() - t0 > 4
+                if InRaidNow() then
+                    TPLog("RAID | iniciada desde lejos")
+                    StopTween()
+                    getgenv().RaidFarPress = 0
+                    return true
+                end
+                getgenv().RaidFarPress = (getgenv().RaidFarPress or 0) + 1
+                TPLog("RAID | el boton no arranco desde lejos (fallo " .. getgenv().RaidFarPress .. ")")
+            end
+            SetStatus("Flame Raid: yendo al boton...")
+            TweenTo(btn.CFrame * CFrame.new(0, 4, 8))
+            pcall(fireclickdetector, btn.ClickDetector)
+            getgenv().RaidStartWaitUntil = tick() + 10
+            TPLog("RAID | boton presionado de cerca")
+        else
+            -- El boton no esta cargado (streaming): acercarse a la zona
+            SetStatus("Flame Raid: yendo a la zona del boton...")
+            TweenTo(CFrame.new(-6438, 250, -4501))
+        end
+        return true
+    end
+
+    -- Sin chip: comprarlo desde cualquier lugar; si falla 2 veces, ir con el NPC
+    if LocalPlayer.Data.Beli.Value >= 100000 and tick() >= (getgenv().RaidChipTry or 0) then
+        getgenv().RaidChipTry = tick() + 4
         SetStatus("Comprando chip de Flame Raid...")
-        local okC, resC = pcall(function() return CommF_:InvokeServer("RaidsNpc", "Check") end)
-        local okS, resS = pcall(function() return CommF_:InvokeServer("RaidsNpc", "Select", "Flame") end)
-        TPLog("RAID | compra chip | check=" .. tostring(resC) .. " select=" .. tostring(resS))
-        task.wait(1)
-        if HasTool("Special Microchip") then
+        if BuyRaidChip(false) then
+            getgenv().RaidChipFails = 0
             return true
+        end
+        getgenv().RaidChipFails = (getgenv().RaidChipFails or 0) + 1
+        if getgenv().RaidChipFails >= 2 then
+            if BuyRaidChip(true) then
+                getgenv().RaidChipFails = 0
+                return true
+            end
         end
     end
     return false
@@ -2990,6 +3203,12 @@ task.spawn(function()
             local lv    = LocalPlayer.Data.Level.Value
             local frags = LocalPlayer.Data.Fragments.Value
 
+            -- Hitos de tiempo (TiempoSeas_<cuenta>.txt)
+            Milestone(First_Sea and "Sea 1 (en curso)" or (Second_Sea and "Llego a Sea 2" or "Llego a Sea 3"))
+            for _, mark in ipairs({ 700, 1200, 1500, 2000, 2500, MAX_LEVEL }) do
+                if lv >= mark then Milestone("Lv " .. mark) end
+            end
+
             if First_Sea then
                 -- 2. Estilos de pelea apenas tengas dinero (si es Combat inicial) o maestria >= 450
                 if CoreAbilitiesUnlocked() and MaybeBuyMelees() then return end
@@ -3001,15 +3220,18 @@ task.spawn(function()
                     FarmCurrentQuest()
                 end
             elseif Second_Sea then
-                -- Raid en curso: no interrumpir (ni frutas ni compras de estilos)
-                if tick() < (getgenv().RaidBusyUntil or 0) and not HasDragonStyle() then
+                -- SKIP_FRAGMENTS: sin raid ni Dragon; se farmea directo hasta Lv 1500 y a Sea 3
+                local wantRaid = (not CFG.SKIP_FRAGMENTS) and not HasDragonStyle()
+
+                -- Raid en curso: prioridad absoluta (no se interrumpe por frutas ni compras de estilos)
+                if wantRaid and (InRaidNow() or (frags < 1500 and tick() < (getgenv().RaidBusyUntil or 0))) then
                     if DoRaidStep() then return end
                 end
 
                 -- Estilos de pelea apenas tengas dinero/frags y maestria lista
                 if MaybeBuyMelees() then return end
 
-                if lv >= 1200 and not HasDragonStyle() then
+                if lv >= 1200 and wantRaid then
                     if frags >= 1500 then
                         -- El Dragon se compra yendo con Sabi (GoBuyMelee vuela al NPC antes de comprar)
                         if tick() >= (getgenv().DragonBuyNext or 0) then
@@ -3025,7 +3247,7 @@ task.spawn(function()
                     end
                 end
 
-                if lv >= 1500 and HasDragonStyle() then
+                if lv >= 1500 and (CFG.SKIP_FRAGMENTS or HasDragonStyle()) then
                     if HandleSea2ToSea3() == false then
                         FarmCurrentQuest()
                     end
