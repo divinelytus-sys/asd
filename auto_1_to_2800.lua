@@ -1076,7 +1076,6 @@ local function QuantumFastAttack(primaryMob)
         if #hitTargets > 0 then
             if AtkRegAttack and AtkRegHit then
                 AtkRegAttack:FireServer(FastAttackDelay)
-                AtkPlayAnim(char, hum)
                 local token = tostring(LocalPlayer.UserId):sub(2, 4) .. tostring(coroutine.running()):sub(11, 15)
                 AtkRegHit:FireServer(hitTargets[1][2], hitTargets, nil, nil, token)
             elseif tick() - (getgenv().LastAtkWarn or 0) > 30 then
