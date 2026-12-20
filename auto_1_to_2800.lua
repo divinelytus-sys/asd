@@ -2543,115 +2543,61 @@ local function HandleSea1ToSea2()
     end
 end
 
-local function CheckInRaid()
-    local locs = Workspace:FindFirstChild("_WorldOrigin") and Workspace._WorldOrigin:FindFirstChild("Locations")
-    if not locs then return false end
-    for _, loc in ipairs(locs:GetChildren()) do
-        if string.find(loc.Name, "Island ") and LocalPlayer:DistanceFromCharacter(loc.Position) < 3000 then
-            return true
-        end
-    end
-    return false
-end
+-- AUTO RAID: dentro de la raid usa la logica de Quantum (ir entre islas y matar NPCs);
+-- el chip y el boton siguen como estaban antes.
 
+-- Quantum: GetRaidIslands -> la isla de MAYOR numero (5 -> 1) a menos de 3500 studs
 local function GetRaidIslands()
-    local locs = Workspace:FindFirstChild("_WorldOrigin") and Workspace._WorldOrigin:FindFirstChild("Locations")
-    if not locs then return {} end
-    local list = {}
-    for _, loc in ipairs(locs:GetChildren()) do
-        if string.find(loc.Name, "Island ") and LocalPlayer:DistanceFromCharacter(loc.Position) < 3500 then
-            local idx = tonumber((loc.Name:gsub("Island ", "")))
-            if idx then
-                table.insert(list, { idx = idx, loc = loc })
+    local origin = Workspace:FindFirstChild("_WorldOrigin")
+    local locs = origin and origin:FindFirstChild("Locations")
+    local char = LocalPlayer.Character
+    local root = char and (char.PrimaryPart or char:FindFirstChild("HumanoidRootPart"))
+    if not locs or not root then return nil end
+    for i = 5, 1, -1 do
+        local name = "Island " .. i
+        for _, child in ipairs(locs:GetChildren()) do
+            if child.Name == name and child:IsA("Part") and (root.Position - child.Position).Magnitude < 3500 then
+                return child
             end
         end
     end
-    table.sort(list, function(a, b) return a.idx < b.idx end)
-    return list
+    return nil
 end
-
-local function GetLastRaidIsland()
-    local list = GetRaidIslands()
-    if #list == 0 then return nil end
-    return list[#list].loc
-end
-
-local function GetNearestRaidMob(centerPos, maxDist)
-    local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-    if not hrp then return nil end
-    local refPos = centerPos or hrp.Position
-    local limit  = maxDist or 3500
-    local best, bestDist = nil, math.huge
-    for _, mob in ipairs(Workspace.Enemies:GetChildren()) do
-        if mob:FindFirstChild("Humanoid") and mob.Humanoid.Health > 0 and mob:FindFirstChild("HumanoidRootPart") then
-            local dCenter = (mob.HumanoidRootPart.Position - refPos).Magnitude
-            local dPlayer = (mob.HumanoidRootPart.Position - hrp.Position).Magnitude
-            if dCenter <= limit and dPlayer < bestDist then
-                bestDist, best = dPlayer, mob
-            end
-        end
-    end
-    return best
-end
-
-local RaidClearedIslands = {}
-local RaidActiveBefore   = false
 
 local function DoRaidStep()
-    local raidBtn = nil
-    pcall(function()
-        raidBtn = Workspace.Map.CircleIsland.RaidSummon2.Button.Main
-    end)
     local timerVisible = false
     pcall(function()
         timerVisible = LocalPlayer.PlayerGui.Main.TopHUDList.RaidTimer.Visible
     end)
+    local raiding = LocalPlayer:GetAttribute("IslandRaiding")
 
-    local inRaid = timerVisible or CheckInRaid()
-    if inRaid and not RaidActiveBefore then
-        RaidActiveBefore = true
-        RaidClearedIslands = {}
-    elseif not inRaid and RaidActiveBefore then
-        RaidActiveBefore = false
-        RaidClearedIslands = {}
-    end
-
-    if inRaid then
-        local islands = GetRaidIslands()
-        -- Buscar la primera isla en orden (1 -> 2 -> 3 -> 4 -> 5) que no este limpia
-        local targetEntry = nil
-        for _, entry in ipairs(islands) do
-            if not RaidClearedIslands[entry.idx] then
-                targetEntry = entry
-                break
+    -- Dentro de la raid (Quantum): matar mobs a menos de 500 studs; si no hay, ir a la isla (+80 arriba)
+    if timerVisible and raiding then
+        SetStatus(string.format("Flame Raid (Frags: %s/1500)", tostring(LocalPlayer.Data.Fragments.Value)))
+        local mobs = {}
+        for _, child in ipairs(Workspace.Enemies:GetChildren()) do
+            if child:FindFirstChild("Humanoid") and child:FindFirstChild("HumanoidRootPart")
+               and child.Humanoid.Health > 0
+               and LocalPlayer:DistanceFromCharacter(child.HumanoidRootPart.Position) < 500 then
+                table.insert(mobs, child)
             end
         end
-        if not targetEntry and #islands > 0 then
-            targetEntry = islands[#islands]
-        end
-
-        local islandIdx = targetEntry and targetEntry.idx or 0
-        SetStatus(string.format("Flame Raid [Isla %d/5] (Frags: %s/1500)", islandIdx, tostring(LocalPlayer.Data.Fragments.Value)))
-
-        -- Primero atacar mobs cerca de la isla actual para nunca saltarse una fase (ej. Island 4)
-        local mob = targetEntry and GetNearestRaidMob(targetEntry.loc.Position, 650) or nil
-        if not mob then
-            mob = GetNearestRaidMob(nil, 3500)
-        end
-
-        if mob then
-            KillTargetMob(mob)
-        elseif targetEntry then
-            local islCF = targetEntry.loc.CFrame * CFrame.new(0, 60, 0)
-            TweenTo(islCF)
-            task.wait(0.8)
-            -- Si tras llegar y esperar no hay enemigos cerca, marcar isla como despejada y pasar a la siguiente
-            if not GetNearestRaidMob(targetEntry.loc.Position, 650) and targetEntry.idx < 5 then
-                RaidClearedIslands[targetEntry.idx] = true
+        if #mobs > 0 then
+            KillTargetMob(mobs[1])
+        else
+            local island = GetRaidIslands()
+            if island then
+                TweenTo(CFrame.new(island.Position + Vector3.new(0, 80, 0)))
             end
         end
         return true
     end
+
+    -- Fuera de la raid: chip y boton como antes
+    local raidBtn = nil
+    pcall(function()
+        raidBtn = Workspace.Map.CircleIsland.RaidSummon2.Button.Main
+    end)
 
     if HasTool("Special Microchip") then
         if raidBtn and raidBtn:FindFirstChild("ClickDetector") then
