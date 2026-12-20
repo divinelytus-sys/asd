@@ -928,11 +928,11 @@ local function QuantumBringEnemies(targetMob, anchorCF)
     end)
 end
 
--- Ataque rapido multiobjetivo (RE/RegisterAttack + RE/RegisterHit).
--- Alterna el intervalo entre golpes: 0.2 -> 0.3 -> 0.4 -> 0.3 -> 0.2 ...
+-- Ritmo variable original: 0.2 -> 0.3 -> 0.4 -> 0.3 -> 0.2 ...
 local ATTACK_PATTERN = { 0.2, 0.3, 0.4, 0.3 }
 local attackPatternIndex = 1
 local attackInterval = ATTACK_PATTERN[1]
+local ATTACK_INTERVAL = attackInterval
 local lastAttackTick = 0
 
 local function QuantumFastAttack(primaryMob)
@@ -944,6 +944,7 @@ local function QuantumFastAttack(primaryMob)
     lastAttackTick = tick()
     attackPatternIndex = attackPatternIndex % #ATTACK_PATTERN + 1
     attackInterval = ATTACK_PATTERN[attackPatternIndex]
+    ATTACK_INTERVAL = attackInterval
 
     pcall(function()
         local character = LocalPlayer.Character
@@ -954,18 +955,12 @@ local function QuantumFastAttack(primaryMob)
             return
         end
 
-        -- Los remotes solo existen despues de cargar los modulos del juego.
+        -- Los remotes pueden tardar en cargar. Aun sin ellos, se activa el arma
+        -- equipada para no dejar al personaje quieto.
         local modules = ReplicatedStorage:FindFirstChild("Modules")
         local net = modules and modules:FindFirstChild("Net")
-        if not net then
-            return
-        end
-
-        local registerAttack = net:FindFirstChild("RE/RegisterAttack")
-        local registerHit = net:FindFirstChild("RE/RegisterHit")
-        if not registerAttack or not registerHit then
-            return
-        end
+        local registerAttack = net and net:FindFirstChild("RE/RegisterAttack")
+        local registerHit = net and net:FindFirstChild("RE/RegisterHit")
 
         -- Reune enemigos vivos y cercanos (65 studs) para un solo golpe.
         local hitTargets = {}
@@ -988,25 +983,23 @@ local function QuantumFastAttack(primaryMob)
             end
         end
 
-        -- Registra el ataque y el impacto solo con armas cuerpo a cuerpo o espadas.
-        local isMeleeOrSword =
-            equippedTool.ToolTip == "Melee"
-            or equippedTool.ToolTip == "Sword"
+        if mainTargetPart and #hitTargets > 0 then
+            -- Intenta el remote si esta disponible; no bloquea el ataque base.
+            if registerAttack and registerHit then
+                registerAttack:FireServer(FastAttackDelay)
 
-        if mainTargetPart and #hitTargets > 0 and isMeleeOrSword then
-            registerAttack:FireServer(FastAttackDelay)
+                local attackToken =
+                    tostring(LocalPlayer.UserId):sub(2, 4)
+                    .. tostring(coroutine.running()):sub(11, 15)
 
-            local attackToken =
-                tostring(LocalPlayer.UserId):sub(2, 4)
-                .. tostring(coroutine.running()):sub(11, 15)
-
-            registerHit:FireServer(
-                mainTargetPart,
-                hitTargets,
-                nil,
-                nil,
-                attackToken
-            )
+                registerHit:FireServer(
+                    mainTargetPart,
+                    hitTargets,
+                    nil,
+                    nil,
+                    attackToken
+                )
+            end
 
             -- Complementa el golpe remoto con el clic propio del arma, si existe.
             local leftClickRemote = equippedTool:FindFirstChild("LeftClickRemote")
