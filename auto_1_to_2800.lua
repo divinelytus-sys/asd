@@ -931,6 +931,9 @@ end
 -- Ritmo de golpes: 0.3 -> 0.2 -> 0.3 (se repite), con algun 0.4 de vez en cuando
 local ATTACK_PATTERN = { 0.3, 0.2, 0.3 }
 local ATTACK_SLOW = 0.4
+-- Clic REAL de mouse en cada golpe (los remotes solos ya no pegan; los clics reales si, como con las nubes)
+local USE_REAL_CLICK = true
+local VIM_ATTACK = game:GetService("VirtualInputManager")
 local ATTACK_SLOW_CHANCE = 0.15   -- 0.15 = 15% de los golpes; sube/baja a gusto
 local AttackIdx = 1
 local ATTACK_INTERVAL = ATTACK_PATTERN[1]   -- segundos hasta el siguiente golpe
@@ -979,6 +982,15 @@ local function QuantumFastAttack(primaryMob)
             end
             -- Clic del arma siempre (respaldo si los remotes no existen)
             pcall(function() tool:Activate() end)
+            if USE_REAL_CLICK then
+                pcall(function()
+                    local cam = Workspace.CurrentCamera
+                    local vp = cam and cam.ViewportSize or Vector2.new(800, 600)
+                    local x, y = vp.X / 2, vp.Y * 0.6
+                    VIM_ATTACK:SendMouseButtonEvent(x, y, 0, true, game, 0)
+                    VIM_ATTACK:SendMouseButtonEvent(x, y, 0, false, game, 0)
+                end)
+            end
         end
     end)
 end
