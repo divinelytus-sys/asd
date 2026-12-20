@@ -1328,11 +1328,11 @@ local QUEST_DATA = {
         { upper = 99, mon = "Snow Bandit", quest = "SnowQuest", qlv = 1, cq = CFrame.new(1400.56, 77.39, -1311.29), cm = CFrame.new(1412.92346, 55.3503647, -1260.62036, -0.246266365, -0.0169920288, -0.969053388, 0.000432241941, 0.999844253, -0.0176417865, 0.969202161, -0.00476344163, -0.246220857) },
         { upper = 119, mon = "Snowman", quest = "SnowQuest", qlv = 2, cq = CFrame.new(1400.56, 77.39, -1311.29), cm = CFrame.new(1376.86401, 97.2779999, -1396.93115, -0.986755967, 7.71178321e-08, -0.162211925, 7.71531674e-08, 1, 6.08143536e-09, 0.162211925, -6.51427134e-09, -0.986755967) },
         { upper = 149, mon = "Chief Petty Officer", quest = "MarineQuest2", qlv = 1, cq = CFrame.new(-4699.33, 4.74, 4227.64), cm = CFrame.new(-4882.8623, 22.6520386, 4255.53516, 0.273695946, -5.40380647e-08, -0.96181643, 4.37720793e-08, 1, -4.37274998e-08, 0.96181643, -3.01326679e-08, 0.273695946) },
-        { upper = 174, mon = "Sky Bandit", quest = "SkyQuest", qlv = 1, cq = CFrame.new(-4839.53027, 716.368591, -2619.44165, 0.866007268, 0, 0.500031412, 0, 1, 0, -0.500031412, 0, 0.866007268), cm = CFrame.new(-4959.51367, 365.39267, -2974.56812, 0.964867651, 7.74418396e-08, 0.262737453, -6.95931988e-08, 1, -3.91783708e-08, -0.262737453, 1.95171506e-08, 0.964867651) },
-        { upper = 189, mon = "Dark Master", quest = "SkyQuest", qlv = 2, cq = CFrame.new(-4839.53027, 716.368591, -2619.44165, 0.866007268, 0, 0.500031412, 0, 1, 0, -0.500031412, 0, 0.866007268), cm = CFrame.new(-5079.98096, 376.477356, -2194.17139, 0.465965867, -3.69776352e-08, 0.884802461, 3.40249851e-09, 1, 4.00000886e-08, -0.884802461, -1.56281423e-08, 0.465965867) },
-        { upper = 209, mon = "Prisoner", quest = "PrisonerQuest", qlv = 1, cq = CFrame.new(5308.93115, 1.65517521, 475.120514), cm = CFrame.new(5098.97, -0.32, 474.24) },
-        { upper = 224, mon = "Dangerous Prisoner", quest = "PrisonerQuest", qlv = 2, cq = CFrame.new(5308.93115, 1.65517521, 475.120514), cm = CFrame.new(5654.56, 15.63, 866.30) },
-        { upper = 249, mon = "Ruthless Prisoner", quest = "ImpelQuest", qlv = 1, cq = CFrame.new(5192, 3, 686), cm = CFrame.new(5192, 3, 686) },
+        { upper = 174, mon = "Sky Bandit", quest = "SkyQuest", qlv = 1, cq = CFrame.new(-5406.29, 410.11, -694.04), cm = CFrame.new(-4959.51367, 365.39267, -2974.56812, 0.964867651, 7.74418396e-08, 0.262737453, -6.95931988e-08, 1, -3.91783708e-08, -0.262737453, 1.95171506e-08, 0.964867651) },
+        { upper = 189, mon = "Dark Master", quest = "SkyQuest", qlv = 2, cq = CFrame.new(-5406.29, 410.11, -694.04), cm = CFrame.new(-5079.98096, 376.477356, -2194.17139, 0.465965867, -3.69776352e-08, 0.884802461, 3.40249851e-09, 1, 4.00000886e-08, -0.884802461, -1.56281423e-08, 0.465965867) },
+        { upper = 209, mon = "Prisoner", quest = "PrisonerQuest", qlv = 1, cq = CFrame.new(5208.34, 18.87, 736.59), cm = CFrame.new(5098.97, -0.32, 474.24) },
+        { upper = 224, mon = "Dangerous Prisoner", quest = "PrisonerQuest", qlv = 2, cq = CFrame.new(5208.34, 18.87, 736.59), cm = CFrame.new(5654.56, 15.63, 866.30) },
+        { upper = 249, mon = "Ruthless Prisoner", quest = "ImpelQuest", qlv = 1, cq = CFrame.new(5320.67, 18.89, 856.28), cm = CFrame.new(5192, 3, 686) },
         { upper = 274, mon = "Toga Warrior", quest = "ColosseumQuest", qlv = 1, cq = CFrame.new(-1342.26, 11.15, -2928.58), cm = CFrame.new(-1779.97583, 44.6077499, -2736.35474, 0.984437346, 4.10396339e-08, 0.175734788, -3.62286876e-08, 1, -3.05844168e-08, -0.175734788, 2.3741821e-08, 0.984437346) },
         { upper = 299, mon = "Gladiator", quest = "ColosseumQuest", qlv = 2, cq = CFrame.new(-1342.26, 11.15, -2928.58), cm = CFrame.new(-1274.75903, 58.1895943, -3188.16309, 0.464524001, 6.21005611e-08, 0.885560572, -4.80449414e-09, 1, -6.76054768e-08, -0.885560572, 2.71497012e-08, 0.464524001) },
         { upper = 324, mon = "Military Soldier", quest = "MagmaQuest", qlv = 1, cq = CFrame.new(-5308.87, 17.03, 8482.70), cm = CFrame.new(-5363.01123, 41.5056877, 8548.47266, -0.578253984, -3.29503091e-10, 0.815856814, 9.11209668e-08, 1, 6.498761e-08, -0.815856814, 1.11920997e-07, -0.578253984) },
@@ -1963,9 +1963,15 @@ local MELEE_TARGET = 450
 local MELEE_BUY_COOLDOWN = 600   -- segundos entre intentos de compra del mismo estilo
 local MELEES = {
     -- Sea 1
-    { name = "Black Leg",       sea = 1, npc = Vector3.new(-1147.284, 4.752, 3816.326),   buy = { { "BuyBlackLeg" } },      beli = 150000 },
-    { name = "Electro",         sea = 1, npc = Vector3.new(-4842.112, 717.670, -2623.149), buy = { { "BuyElectro" } },       beli = 500000 },
-    { name = "Fishman Karate",  sea = 1, npc = Vector3.new(61122.652, 18.497, 1568.351),  buy = { { "BuyFishmanKarate" } }, beli = 750000, fishman = true },
+    { name = "Black Leg",       sea = 1, npc = Vector3.new(-990.73, 26.03, 4025.69),
+      npcs = { Vector3.new(-990.73, 26.03, 4025.69), Vector3.new(-1147.284, 4.752, 3816.326) },
+      buy = { { "BuyBlackLeg" } }, beli = 150000 },
+    { name = "Electro",         sea = 1, npc = Vector3.new(-4628.89, 12.13, -355.72),
+      npcs = { Vector3.new(-4628.89, 12.13, -355.72), Vector3.new(-4842.112, 717.670, -2623.149) },
+      buy = { { "BuyElectro" } }, beli = 500000 },
+    { name = "Fishman Karate",  sea = 1, npc = Vector3.new(61715.23, 53.00, 871.93),
+      npcs = { Vector3.new(61715.23, 53.00, 871.93), Vector3.new(61122.652, 18.497, 1568.351) },
+      buy = { { "BuyFishmanKarate" } }, beli = 750000, fishman = true },
     -- Sea 2
     { name = "Dragon Claw",     alt = { "Dragon Breath" }, sea = 2, npc = Vector3.new(699.029, 185.661, 654.895),
       buy = { { "BlackbeardReward", "DragonClaw", "1" }, { "BlackbeardReward", "DragonClaw", "2" } }, frags = 1500 },
@@ -2196,7 +2202,14 @@ local function GoBuyMelee(m)
     end
 
     -- Volar a la zona del NPC (para que cargue) y luego pegarse a el; comprar solo si estamos cerca
-    TweenTo(CFrame.new(m.npc + Vector3.new(0, 3, 4)))
+    for _, spot in ipairs(m.npcs or { m.npc }) do
+        TweenTo(CFrame.new(spot + Vector3.new(0, 3, 4)))
+        for _ = 1, 4 do
+            if FindNpcPart() then break end
+            task.wait(0.5)
+        end
+        if FindNpcPart() then break end
+    end
     local bought = false
     for _ = 1, 8 do
         if not IsActive() then return end
@@ -2455,7 +2468,7 @@ local function HandleSea1ToSea2()
     if not keyUsed then
         if not HasTool("Key") then
             -- Paso 1/4: Conseguir la llave con Military Detective (Prision)
-            local detPos = Vector3.new(4852.28, 5.65, 718.53)
+            local detPos = Vector3.new(4875.63, 9.22, 715.18)
             local npc = (Workspace:FindFirstChild("NPCs") and Workspace.NPCs:FindFirstChild("Military Detective"))
                      or (ReplicatedStorage:FindFirstChild("NPCs") and ReplicatedStorage.NPCs:FindFirstChild("Military Detective"))
             local detCF = (npc and npc:FindFirstChild("HumanoidRootPart") and npc.HumanoidRootPart.CFrame) or CFrame.new(detPos)
@@ -2609,7 +2622,7 @@ local function HandleSea2ToSea3()
                 TweenTo(CFrame.new(932, 121, 1236))
             end
         else
-            TweenTo(CFrame.new(-456.28, 73.02, 299.89))
+            TweenTo(CFrame.new(-461.53, 72.35, 300.31))
             if qText then
                 pcall(function() CommF_:InvokeServer("AbandonQuest") end)
                 task.wait(0.3)
@@ -2690,7 +2703,7 @@ local function HandleSea2ToSea3()
             SetStatus("Esperando fruta $1M+ para Trevor (farmeando)...")
             return false
         end
-        TweenTo(CFrame.new(-339.79, 331.86, 643.83))
+        TweenTo(CFrame.new(-337.48, 331.13, 643.45))
         LocalPlayer.Character.Humanoid:EquipTool(fruitForTrevor)
         task.wait(0.2)
         CommF_:InvokeServer("TalkTrevor", "1")
@@ -2719,7 +2732,7 @@ local function HandleSea2ToSea3()
         if indra then
             KillTargetMob(indra)
         else
-            TweenTo(CFrame.new(-1926.78, 12.16, 1739.80))
+            TweenTo(CFrame.new(-1928.50, 12.17, 1738.34))
             CommF_:InvokeServer("ZQuestProgress", "Begin")
         end
         return
