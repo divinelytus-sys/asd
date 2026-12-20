@@ -1409,12 +1409,12 @@ local QUEST_DATA = {
         { upper = 2549, mon = "Isle Champion", quest = "TikiQuest2", qlv = 2, cq = CFrame.new(-16541.02, 57.31, 1051.46), cm = CFrame.new(-16602.10, 130.39, 1087.25) },
         { upper = 2574, mon = "Serpent Hunter", quest = "TikiQuest3", qlv = 1, cq = CFrame.new(-16679.48, 176.75, 1474.40), cm = CFrame.new(-16679.48, 176.75, 1474.40) },
         { upper = 2599, mon = "Skull Slayer", quest = "TikiQuest3", qlv = 2, cq = CFrame.new(-16759.59, 71.28, 1595.34), cm = CFrame.new(-16759.59, 71.28, 1595.34) },
-        { upper = 2624, mon = "Reef Bandit", quest = "SubmergedQuest1", qlv = 1, cq = CFrame.new(10882.264, -2086.322, 10034.226), cm = CFrame.new(10736.62, -2087.84, 9338.49) },
-        { upper = 2649, mon = "Coral Pirate", quest = "SubmergedQuest1", qlv = 2, cq = CFrame.new(10882.264, -2086.322, 10034.226), cm = CFrame.new(10965.10, -2158.88, 9177.26) },
-        { upper = 2674, mon = "Sea Chanter", quest = "SubmergedQuest2", qlv = 1, cq = CFrame.new(10882.264, -2086.322, 10034.226), cm = CFrame.new(10621.03, -2087.84, 10102.03) },
-        { upper = 2699, mon = "Ocean Prophet", quest = "SubmergedQuest2", qlv = 2, cq = CFrame.new(10882.264, -2086.322, 10034.226), cm = CFrame.new(11056.14, -2001.67, 10117.45) },
-        { upper = 2724, mon = "High Disciple", quest = "SubmergedQuest3", qlv = 1, cq = CFrame.new(9636.52, -1992.20, 9609.53), cm = CFrame.new(9828.09, -1940.91, 9693.06) },
-        { upper = math.huge, mon = "Grand Devotee", quest = "SubmergedQuest3", qlv = 2, cq = CFrame.new(9636.52, -1992.20, 9609.53), cm = CFrame.new(9557.58, -1928.04, 9859.18) },
+        { upper = 2624, mon = "Reef Bandit", quest = "SubmergedQuest1", qlv = 1, cq = CFrame.new(10780.64, -2088.41, 9260.45), cm = CFrame.new(10736.62, -2087.84, 9338.49) },
+        { upper = 2649, mon = "Coral Pirate", quest = "SubmergedQuest1", qlv = 2, cq = CFrame.new(10780.64, -2088.41, 9260.45), cm = CFrame.new(10965.10, -2158.88, 9177.26) },
+        { upper = 2674, mon = "Sea Chanter", quest = "SubmergedQuest2", qlv = 1, cq = CFrame.new(10883.60, -2086.89, 10034.02), cm = CFrame.new(10621.03, -2087.84, 10102.03) },
+        { upper = 2699, mon = "Ocean Prophet", quest = "SubmergedQuest2", qlv = 2, cq = CFrame.new(10883.60, -2086.89, 10034.02), cm = CFrame.new(11056.14, -2001.67, 10117.45) },
+        { upper = 2724, mon = "High Disciple", quest = "SubmergedQuest3", qlv = 1, cq = CFrame.new(9637.29, -1993.14, 9616.30), cm = CFrame.new(9828.09, -1940.91, 9693.06) },
+        { upper = math.huge, mon = "Grand Devotee", quest = "SubmergedQuest3", qlv = 2, cq = CFrame.new(9637.29, -1993.14, 9616.30), cm = CFrame.new(9557.58, -1928.04, 9859.18) },
     },
 }
 
@@ -1530,7 +1530,7 @@ end
 -- Sin tp entre islas: todo se recorre volando (TweenSpeed = 180 studs/s).
 -- Excepciones: Fishman Island (portal del juego) y Submerged Island (submarino).
 --====================================================================
--- CIELO (Sea 1): romper nubes con los punos y subir/bajar con el portal del juego
+-- CIELO (Sea 1): subir/bajar con el portal del juego (remote requestEntrance), sin romper nubes
 -- Coordenadas tomadas del remote spy (CommF_ "requestEntrance"):
 --   SKY_LOW  = zona de las nubes / Sky     SKY_HIGH = Sky2 (isla alta)
 --====================================================================
@@ -1539,13 +1539,45 @@ local SKY_HIGH       = Vector3.new(-6023.58, 5469.72, 2203.31)
 local SKY_HIGH_MIN_Y = 2200  -- Upper Skylands esta muy por encima de las nubes (Y~1092)
 -- Mobs que viven arriba (si ya estas arriba, no bajar)
 local UPPER_SKY_MOBS = { ["Shanda"] = true, ["Royal Squad"] = true, ["Royal Soldier"] = true }
--- Solo mobs de Upper Skylands necesitan romper nubes para subir
+-- Solo mobs de Upper Skylands necesitan subir por el portal
 local SKY_CLIMB_MOBS = { ["Shanda"] = true, ["Royal Squad"] = true, ["Royal Soldier"] = true }
 
--- SkyPortal desactivado por completo: no usar requestEntrance en el cielo (solo vuelo recto + romper nubes)
-local function SkyPortal(dest, label)
-    TPLog("PORTAL Sky DESACTIVADO | " .. tostring(label))
+-- SkyPortal: igual que el de Fishman. Cerca de la entrada se fuerza el remote requestEntrance(dest)
+-- y se espera a que cambie la altura. Si falla 3 veces, se desactiva 60 s y quien llama usa su respaldo
+-- (bajar = vuelo recto de respaldo; subir = se reintenta, ya no se rompen nubes).
+local SkyPortalOffUntil = 0
+local function SkyPortal(dest, label, entryPos)
+    if tick() < SkyPortalOffUntil then return false end
+    local goingUp = dest.Y >= SKY_HIGH_MIN_Y
+    for attempt = 1, 3 do
+        if not IsActive() then return false end
+        local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+        if not hrp then return false end
+        if (hrp.Position.Y >= SKY_HIGH_MIN_Y) == goingUp then return true end  -- ya estamos en el destino
+        if (hrp.Position - entryPos).Magnitude > 40 then
+            SetStatus("Cielo: yendo a la entrada (" .. tostring(label) .. ")...")
+            TweenTo(CFrame.new(entryPos))
+            task.wait(0.3)
+        end
+        SetStatus("Cielo: remote requestEntrance (" .. tostring(label) .. ") " .. attempt .. "/3")
+        local ok, res = pcall(function() return CommF_:InvokeServer("requestEntrance", dest) end)
+        TPLog("PORTAL Sky intento " .. attempt .. " | " .. tostring(label) .. " | ok=" .. tostring(ok) .. " res=" .. tostring(res))
+        local t0 = tick()
+        while IsActive() and tick() - t0 < 4 do
+            local h = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+            if h and (h.Position.Y >= SKY_HIGH_MIN_Y) == goingUp then return true end
+            task.wait(0.2)
+        end
+    end
+    if not goingUp then SkyPortalOffUntil = tick() + 60 end  -- al bajar hay respaldo (vuelo recto); al subir se reintenta
+    TPLog("PORTAL Sky fallo 3 veces | " .. tostring(label))
     return false
+end
+
+-- Bajar del cielo alto: portal primero, vuelo recto como respaldo
+local function SkyDescend()
+    if SkyPortal(SKY_LOW, "bajar", SKY_HIGH) then return end
+    TweenTo(CFrame.new(SKY_LOW))
 end
 
 -- Puntos exactos donde pararse para romper las nubes (capturados con save_pos.lua)
@@ -1710,85 +1742,19 @@ local function IsInUpperSky()
 end
 
 local function GoUpperSkyInner()
-    local t0 = tick()
-    local done = {}
-
     if IsInUpperSky() then
-        TPLog("CLOUD | ya estabamos arriba en Upper Skylands")
+        TPLog("SKY | ya estabamos arriba en Upper Skylands")
         return true
     end
-
-    -- Volar directamente a la zona de los 6 puntos de las nubes (sin SKY_LOW ni SKY_HIGH)
-    SetStatus("Volando directo a los 6 puntos de las nubes...")
-    TweenTo(CFrame.new(CLOUD_SPOTS[1]))
-
-    for si, spotPos in ipairs(CLOUD_SPOTS) do
-        if IsInUpperSky() then
-            TPLog("CLOUD | subimos a Upper Skylands antes del punto " .. si)
+    -- Sin romper nubes: volar cerca de la entrada y forzar el remote del portal
+    SetStatus("Volando a la entrada del portal del cielo...")
+    local t0 = tick()
+    while IsActive() and tick() - t0 < 60 do
+        if SkyPortal(SKY_HIGH, "subir a Upper Skylands", CLOUD_SPOTS[1]) then
             SetStatus("Ya subimos a Upper Skylands!")
             return true
         end
-        if not IsActive() or tick() - t0 > 180 then
-            TPLog("CLOUD | tiempo agotado o script reiniciado")
-            return false
-        end
-        SetStatus(string.format("Rompiendo nube: punto %d/%d", si, #CLOUD_SPOTS))
-        TweenTo(CFrame.new(spotPos))
-
-        if IsInUpperSky() then
-            TPLog("CLOUD | subimos a Upper Skylands en el punto " .. si)
-            SetStatus("Ya subimos a Upper Skylands!")
-            return true
-        end
-
-        -- Quedarse quieto en el punto
-        local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-        local bv
-        if hrp then
-            bv = hrp:FindFirstChild("BodyClip") or Instance.new("BodyVelocity")
-            bv.Name = "BodyClip"
-            bv.MaxForce = Vector3.new(1e9, 1e9, 1e9)
-            bv.Velocity = Vector3.zero
-            bv.Parent = hrp
-        end
-        EquipWeapon(GetMeleeStyle and GetMeleeStyle() or "Combat")
-
-        local clouds = GetCloudsNear(spotPos, done)
-        TPLog(string.format("CLOUD | punto %d %s | nubes en radio=%d", si, V3(spotPos), #clouds))
-        for _, cloud in ipairs(clouds) do
-            StandNear(cloud, spotPos)
-            local snap = CloudSnapshot(cloud)
-            for i = 1, CLOUD_MAX_CLICKS do
-                if not IsActive() then break end
-                if IsInUpperSky() then break end
-                if CloudBroken(cloud, snap) then
-                    done[cloud] = true
-                    TPLog("CLOUD | rota tras " .. (i - 1) .. " clics")
-                    break
-                end
-                ClickCloud(cloud, i % 4 + 1)
-                task.wait(0.3)
-                if not CloudBroken(cloud, snap) then
-                    TPLog("CLOUD | el remoto no la rompio, clic de respaldo")
-                    ClickCloud(cloud, i % 4 + 1, true)
-                end
-                task.wait(ATTACK_INTERVAL)
-            end
-            break  -- solo una nube (un ataque) por zona
-        end
-        RestoreCamera()
-        if bv and bv.Parent then bv:Destroy() end
-        local hrpEnd = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-        local bcEnd = hrpEnd and hrpEnd:FindFirstChild("BodyClip")
-        if bcEnd then bcEnd:Destroy() end
-
-        -- Verificar tras romper cada nube si ya subimos
-        task.wait(0.3)
-        if IsInUpperSky() then
-            TPLog("CLOUD | subimos a Upper Skylands tras punto " .. si)
-            SetStatus("Ya subimos a Upper Skylands!")
-            return true
-        end
+        task.wait(1)
     end
     return IsInUpperSky()
 end
@@ -1829,7 +1795,7 @@ local function EnsureIsland(e)
         elseif not UPPER_SKY_MOBS[e.mon] and isUpper then
             StopTween()
             SetStatus("Bajando recto de Upper Skylands...")
-            TweenTo(CFrame.new(SKY_LOW))
+            SkyDescend()
             hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
             if not hrp then return end
         end
@@ -1863,18 +1829,45 @@ local function EnsureIsland(e)
             end
         end
     end
+    -- Submerged Island: primero se entra con el NPC del submarino (remote), y SOLO cuando ya
+    -- estamos adentro se va con el NPC de la mision (eso lo hace FarmCurrentQuest).
     if Third_Sea and SUBMERGED_MOBS[e.mon] then
         if hrp.Position.Y > -500 then
-            TweenTo(CFrame.new(-16269.1016, 29.5177539, 1372.3204))
-            task.wait(0.5)
-            TPLog("PORTAL Submerged | viaje en submarino | mob=" .. tostring(e.mon) .. " | from=" .. V3(hrp.Position))
+            StopTween()
+            SetStatus("Submerged: yendo con el NPC del submarino...")
+            local subSpot = Vector3.new(-16269.1016, 29.5177539, 1372.3204)
+            -- Si el juego tiene cargado al NPC, ir hasta el
             pcall(function()
-                local net = ReplicatedStorage:WaitForChild("Modules"):WaitForChild("Net")
-                for _ = 1, 2 do
-                    net:WaitForChild("RF/SubmarineWorkerSpeak"):InvokeServer("TravelToSubmergedIsland")
+                for _, folder in ipairs({ Workspace:FindFirstChild("NPCs"), ReplicatedStorage:FindFirstChild("NPCs") }) do
+                    if folder then
+                        for _, n in ipairs(folder:GetChildren()) do
+                            if string.find(string.lower(n.Name), "submarine", 1, true) then
+                                local part = n:FindFirstChild("HumanoidRootPart") or n.PrimaryPart or n:FindFirstChildWhichIsA("BasePart")
+                                if part and part.Position.Y > -500 then subSpot = part.Position end
+                            end
+                        end
+                    end
                 end
             end)
-            task.wait(2)
+            for attempt = 1, 3 do
+                if not IsActive() then return end
+                hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+                if not hrp then return end
+                if hrp.Position.Y <= -500 then break end
+                if (hrp.Position - subSpot).Magnitude > 15 then
+                    TweenTo(CFrame.new(subSpot + Vector3.new(0, 3, 0)))
+                    task.wait(0.5)
+                end
+                TPLog("PORTAL Submerged | intento " .. attempt .. " | remote TravelToSubmergedIsland | mob=" .. tostring(e.mon) .. " | from=" .. V3(hrp.Position))
+                SetStatus("Submerged: viajando en submarino (intento " .. attempt .. "/3)...")
+                pcall(function()
+                    local net = ReplicatedStorage:WaitForChild("Modules"):WaitForChild("Net")
+                    for _ = 1, 2 do
+                        net:WaitForChild("RF/SubmarineWorkerSpeak"):InvokeServer("TravelToSubmergedIsland")
+                    end
+                end)
+                if WaitForZoneChange(function(pos) return pos.Y <= -500 end, 12) then break end
+            end
         end
     end
 end
@@ -1986,7 +1979,7 @@ local MELEES = {
       pre = { { "Electro", 400 } } },
     { name = "Dragon Talon",    sea = 3, npc = Vector3.new(-9515.372, 142.130, 5535.089),  buy = { { "BuyDragonTalon" } },   beli = 3000000, frags = 5000,
       pre = { { "Dragon Claw", 400 } } },
-    { name = "Godhuman",        sea = 3, npc = Vector3.new(-12463.870, 374.910, -7523.770), buy = { { "BuyGodhuman" } },     beli = 5000000, frags = 5000,
+    { name = "Godhuman",        sea = 3, npc = Vector3.new(-13774.09, 333.73, -9879.91), npcs = { Vector3.new(-13774.09, 333.73, -9879.91), Vector3.new(-12463.870, 374.910, -7523.770) }, buy = { { "BuyGodhuman" } },     beli = 5000000, frags = 5000,
       pre = { { "Superhuman", 400 }, { "Death Step", 400 }, { "Sharkman Karate", 400 }, { "Electric Claw", 400 }, { "Dragon Talon", 400 } } },
     { name = "Sanguine Art",    sea = 3, npc = Vector3.new(-16548.800, 12.000, 412.300),   buy = { { "BuySanguineArt" } },   beli = 5000000, frags = 5000,
       pre = { { "Black Leg", 400 }, { "Electro", 400 }, { "Fishman Karate", 400 }, { "Dragon Claw", 400 } } },
@@ -2121,10 +2114,10 @@ local function GoBuyMelee(m)
     TPLog("MELEE | yendo a comprar " .. m.name .. " | sea=" .. tostring(m.sea))
     getgenv().LastMeleeBuy = m.name .. " -> en camino"
 
-    -- Cielo superior (Sea 1): bajar volando recto (sin usar SkyPortal)
+    -- Cielo superior (Sea 1): bajar volando recto (portal con respaldo de vuelo recto)
     if First_Sea and hrp.Position.Y >= SKY_HIGH_MIN_Y then
         SetStatus("Bajando recto para comprar " .. m.name)
-        TweenTo(CFrame.new(SKY_LOW))
+        SkyDescend()
         hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
         if not hrp or hrp.Position.Y >= SKY_HIGH_MIN_Y then return end
     end
@@ -2440,7 +2433,7 @@ local function HandleSea1ToSea2()
         return
     elseif hrp.Position.Y >= SKY_HIGH_MIN_Y then
         SetStatus("Sea 2 [0/4]: Bajando de Upper Skylands...")
-        TweenTo(CFrame.new(SKY_LOW))
+        SkyDescend()
         return
     end
 
@@ -2743,6 +2736,15 @@ local function FarmCurrentQuest()
     CheckLevel()
     if not NameQuest or not CFrameQ or not CFrameMon or not NameMon then return end
 
+    -- Submerged: si aun no entramos (submarino fallo), no volar 12k studs hacia abajo; se reintenta en el siguiente ciclo
+    if Third_Sea and SUBMERGED_MOBS[Ms] then
+        local h = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+        if h and h.Position.Y > -500 then
+            SetStatus("Submerged: aun no entro, reintentando submarino...")
+            return
+        end
+    end
+
     -- Estipular mision PRIMERO: no hacer nada hasta tener la mision activa
     if not HasQuestActive(NameMon) then
         if QuestWindowTitle() then
@@ -2899,7 +2901,7 @@ local function CollectSpawnedFruit()
             else
                 StopTween()
                 SetStatus("Bajando recto (fruta abajo)...")
-                TweenTo(CFrame.new(SKY_LOW))
+                SkyDescend()
                 hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
                 if not hrp or hrp.Position.Y >= SKY_HIGH_MIN_Y then
                     TPLog("FRUTA | no se pudo bajar de Upper Skylands")
