@@ -963,6 +963,9 @@ local function QuantumFastAttack(primaryMob)
             regAttack:FireServer(FastAttackDelay)
             local token = tostring(LocalPlayer.UserId):sub(2, 4) .. tostring(coroutine.running()):sub(11, 15)
             regHit:FireServer(mainPart, hitTargets, nil, nil, token)
+            if tool:FindFirstChild("LeftClickRemote") then
+                pcall(function() tool.LeftClickRemote:FireServer(Vector3.new(0, -1, 0), 1) end)
+            end
             pcall(function() tool:Activate() end)
         end
     end)
@@ -2191,6 +2194,7 @@ local function KillTargetMob(mob, requireQuestMon)
     local nextEquip, nextBring = 0, 0
     local lastHp = mob.Humanoid.Health
     local lastProgressTick = tick()
+    EquipWeapon(GetMeleeStyle())
     while IsActive() and mob.Parent and mob.Humanoid.Health > 0
           and (not requireQuestMon or HasQuestActive(requireQuestMon))
           and LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("Humanoid")
@@ -2214,10 +2218,11 @@ local function KillTargetMob(mob, requireQuestMon)
             end
         end
 
-        -- Prioridad: fruta suelta. Se sale del ataque; el bucle principal va por ella y luego vuelve al farm
+        -- Prioridad: fruta suelta o compra lista (solo si las habilidades base estan listas en Sea 1)
         if tick() >= nextFruitCheck then
             nextFruitCheck = tick() + 0.5
-            if FruitAvailable() or NextBuyCandidate() then break end
+            local canBuy = (not First_Sea or CoreAbilitiesUnlocked()) and NextBuyCandidate() ~= nil
+            if FruitAvailable() or canBuy then break end
         end
         if tick() >= nextEquip then
             nextEquip = tick() + 0.5
