@@ -1015,20 +1015,21 @@ local function AtkLoadRemotes()
     end
 end
 
-local function AtkPlayAnim(char, hum)
+-- Sin animacion de golpe: se frena cualquier animacion de ataque que se reproduzca (mobs y nubes)
+if getgenv().NoAttackAnimConn then pcall(function() getgenv().NoAttackAnimConn:Disconnect() end) end
+getgenv().NoAttackAnimConn = RunService.Heartbeat:Connect(function()
     pcall(function()
-        local weapon = char:FindFirstChild("EquippedWeapon")
-        if not hum or not weapon or not AtkCombatUtil then return end
-        local cache = AtkCombatUtil:GetMovesetAnimCache(hum)
-        local wName = AtkCombatUtil:GetWeaponName(weapon)
-        local n = #AtkCombatUtil:GetWeaponData(wName).Moveset.Basic
-        local anim = cache[AtkCombatUtil:GetPureWeaponName(wName) .. "-basic" .. math.random(1, n)]
-        if anim then
-            anim:Play(0, 1, (anim:GetAttribute("SpeedMult") or 1) * 5)
-            anim.TimePosition = 0.01
+        local char = LocalPlayer.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        local animator = hum and hum:FindFirstChildOfClass("Animator")
+        if not animator then return end
+        for _, track in ipairs(animator:GetPlayingAnimationTracks()) do
+            if track.Name:lower():find("basic") or track.Priority.Value >= Enum.AnimationPriority.Action.Value then
+                track:Stop(0)
+            end
         end
     end)
-end
+end)
 
 local function QuantumFastAttack(primaryMob)
     if tick() - LastAttackTick < ATTACK_INTERVAL then return end
