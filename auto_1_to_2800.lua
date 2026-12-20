@@ -928,103 +928,52 @@ local function QuantumBringEnemies(targetMob, anchorCF)
     end)
 end
 
--- Ritmo variable original: 0.2 -> 0.3 -> 0.4 -> 0.3 -> 0.2 ...
-local ATTACK_PATTERN = { 0.2, 0.3, 0.4, 0.3 }
-local attackPatternIndex = 1
-local attackInterval = ATTACK_PATTERN[1]
-local ATTACK_INTERVAL = attackInterval
-local lastAttackTick = 0
-
+-- Ritmo de golpes: 0.3 -> 0.2 -> 0.3 (se repite), con algun 0.4 de vez en cuando
+local ATTACK_PATTERN = { 0.3, 0.2, 0.3 }
+local ATTACK_SLOW = 0.4
+local ATTACK_SLOW_CHANCE = 0.15   -- 0.15 = 15% de los golpes; sube/baja a gusto
+local AttackIdx = 1
+local ATTACK_INTERVAL = ATTACK_PATTERN[1]   -- segundos hasta el siguiente golpe
+local LastAttackTick = 0
 local function QuantumFastAttack(primaryMob)
-    -- Limita la frecuencia segun el intervalo actual.
-    if tick() - lastAttackTick < attackInterval then
-        return
-    end
-
-    lastAttackTick = tick()
-    attackPatternIndex = attackPatternIndex % #ATTACK_PATTERN + 1
-    attackInterval = ATTACK_PATTERN[attackPatternIndex]
-    ATTACK_INTERVAL = attackInterval
-
+    if tick() - LastAttackTick < ATTACK_INTERVAL then return end
+    LastAttackTick = tick()
+    AttackIdx = AttackIdx % #ATTACK_PATTERN + 1
+    ATTACK_INTERVAL = ATTACK_PATTERN[AttackIdx]
+    -- De vez en cuando (~15%) un golpe mas lento de 0.4
+    if math.random() < ATTACK_SLOW_CHANCE then ATTACK_INTERVAL = ATTACK_SLOW end
     pcall(function()
-        local character = LocalPlayer.Character
-        local rootPart = character and character:FindFirstChild("HumanoidRootPart")
-        local equippedTool = character and character:FindFirstChildOfClass("Tool")
+        local char = LocalPlayer.Character
+        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+        local tool = char and char:FindFirstChildOfClass("Tool")
+        if not hrp or not tool then return end
 
-        if not rootPart then
-            return
-        end
+        local net = ReplicatedStorage:FindFirstChild("Modules") and ReplicatedStorage.Modules:FindFirstChild("Net")
+        if not net then return end
+        local regAttack = net:FindFirstChild("RE/RegisterAttack")
+        local regHit    = net:FindFirstChild("RE/RegisterHit")
+        if not regAttack or not regHit then return end
 
-        -- Reequipa el estilo/desarme si el personaje pierde el Tool despues
-        -- de cambiar de mission, tomar fruta o reaparecer.
-        if not equippedTool then
-            pcall(function()
-                EquipWeapon(GetMeleeStyle())
-            end)
-            equippedTool = character:FindFirstChildOfClass("Tool")
-        end
-
-        if not equippedTool then
-            return
-        end
-
-        -- Los remotes pueden tardar en cargar. Aun sin ellos, se activa el arma
-        -- equipada para no dejar al personaje quieto.
-        local modules = ReplicatedStorage:FindFirstChild("Modules")
-        local net = modules and modules:FindFirstChild("Net")
-        local registerAttack = net and net:FindFirstChild("RE/RegisterAttack")
-        local registerHit = net and net:FindFirstChild("RE/RegisterHit")
-
-        -- Reune enemigos vivos y cercanos (65 studs) para un solo golpe.
         local hitTargets = {}
-        local mainTargetPart = nil
-
+        local mainPart = nil
         for _, mob in ipairs(Workspace.Enemies:GetChildren()) do
-            local humanoid = mob:FindFirstChild("Humanoid")
-            local mobRootPart = mob:FindFirstChild("HumanoidRootPart")
-
-            if humanoid and humanoid.Health > 0 and mobRootPart then
-                local distance = (mobRootPart.Position - rootPart.Position).Magnitude
-                if distance <= 65 then
-                    local targetPart = mob:FindFirstChild("Head") or mobRootPart
-                    table.insert(hitTargets, { mob, targetPart })
-
-                    if mob == primaryMob or not mainTargetPart then
-                        mainTargetPart = targetPart
+            if mob:FindFirstChild("Humanoid") and mob.Humanoid.Health > 0 and mob:FindFirstChild("HumanoidRootPart") then
+                local mhrp = mob.HumanoidRootPart
+                if (mhrp.Position - hrp.Position).Magnitude <= 65 then
+                    local part = mob:FindFirstChild("Head") or mhrp
+                    table.insert(hitTargets, { mob, part })
+                    if mob == primaryMob or not mainPart then
+                        mainPart = part
                     end
                 end
             end
         end
 
-        if mainTargetPart and #hitTargets > 0 then
-            -- Intenta el remote si esta disponible; no bloquea el ataque base.
-            if registerAttack and registerHit then
-                registerAttack:FireServer(FastAttackDelay)
-
-                local attackToken =
-                    tostring(LocalPlayer.UserId):sub(2, 4)
-                    .. tostring(coroutine.running()):sub(11, 15)
-
-                registerHit:FireServer(
-                    mainTargetPart,
-                    hitTargets,
-                    nil,
-                    nil,
-                    attackToken
-                )
-            end
-
-            -- Complementa el golpe remoto con el clic propio del arma, si existe.
-            local leftClickRemote = equippedTool:FindFirstChild("LeftClickRemote")
-            if leftClickRemote then
-                pcall(function()
-                    leftClickRemote:FireServer(Vector3.new(0, -1, 0), 1)
-                end)
-            end
-
-            pcall(function()
-                equippedTool:Activate()
-            end)
+        if mainPart and #hitTargets > 0 and (tool.ToolTip == "Melee" or tool.ToolTip == "Sword") then
+            regAttack:FireServer(FastAttackDelay)
+            local token = tostring(LocalPlayer.UserId):sub(2, 4) .. tostring(coroutine.running()):sub(11, 15)
+            regHit:FireServer(mainPart, hitTargets, nil, nil, token)
+            pcall(function() tool:Activate() end)
         end
     end)
 end
@@ -1430,7 +1379,8 @@ local function GetQuestNPCCFrame(questName, hintCF)
         end
         -- Si el NPC del juego esta a otra altura (>300 studs) que el NPC esperado, es el del otro
         -- piso (ej. NPC de abajo dando misiones de arriba): se descarta y se usan las coordenadas guardadas.
-        if best and math.abs(best.Position.Y - hintCF.Position.Y) > 300 then
+        if best and (math.abs(best.Position.Y - hintCF.Position.Y) > 300
+           or (best.Position - hintCF.Position).Magnitude > 1000) then
             local key = tostring(questName) .. tostring(math.floor(best.Position.Y))
             if getgenv().LastNPCReject ~= key then
                 getgenv().LastNPCReject = key
@@ -1805,8 +1755,7 @@ function CheckLevel()
     if First_Sea then
         if Lv <= 9 then
             if tostring(LocalPlayer.Team) == "Marines" then
-                local npc = (Workspace:FindFirstChild("NPCs") and Workspace.NPCs:FindFirstChild("Marine Leader"))
-                    or (ReplicatedStorage:FindFirstChild("NPCs") and ReplicatedStorage.NPCs:FindFirstChild("Marine Leader"))
+                local npc = Workspace:FindFirstChild("NPCs") and Workspace.NPCs:FindFirstChild("Marine Leader")
                 e = { mon = "Trainee", quest = "MarineQuest", qlv = 1,
                       cq = (npc and npc:FindFirstChild("HumanoidRootPart") and npc.HumanoidRootPart.CFrame) or CFrame.new(-2655.28, 30.57, 2113.72),
                       cm = CFrame.new(-2768.0, 24.5, 2140.0) }
@@ -2770,9 +2719,17 @@ local function FarmCurrentQuest()
                 V3(CFrameQ.Position), V3(CFrameMon.Position), (CFrameQ.Position - CFrameMon.Position).Magnitude,
                 hrpQ and (hrpQ.Position - CFrameQ.Position).Magnitude or -1))
         end
-        TweenTo(CFrameQ)
+        local npcPos = CFrameQ.Position + Vector3.new(0, 3, 0)
+        for _ = 1, 3 do
+            TweenTo(CFrame.new(npcPos))
+            local h = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+            if h and (h.Position - CFrameQ.Position).Magnitude <= 15 then break end
+            task.wait(0.2)
+        end
+        task.wait(0.3)
         pcall(function() CommF_:InvokeServer("SetSpawnPoint") end)
-        CommF_:InvokeServer("StartQuest", NameQuest, QuestLv)
+        local okQ, resQ = pcall(function() return CommF_:InvokeServer("StartQuest", NameQuest, QuestLv) end)
+        TPLog("STARTQUEST " .. tostring(NameQuest) .. ":" .. tostring(QuestLv) .. " ok=" .. tostring(okQ) .. " res=" .. tostring(resQ))
         getgenv().TakenQuestKey = tostring(NameQuest) .. ":" .. tostring(QuestLv)
         task.wait(0.3)
 
