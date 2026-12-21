@@ -552,7 +552,7 @@ task.spawn(function()
     logo.Size = UDim2.new(0, 64, 0, 64)
     logo.BackgroundTransparency = 1
     logo.BorderSizePixel = 0
-    logo.Image = "rbxassetid://110941812634081"
+    logo.Image = "rbxassetid://123154369436442"
     logo.ScaleType = Enum.ScaleType.Fit
     logo.ZIndex = 2
     logo.Parent = card
