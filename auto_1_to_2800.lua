@@ -75,9 +75,7 @@ local CFG = {
     RAID_NAME = "Flame",
 
     -- Velocidad de vuelo (studs/s): dentro de una isla y entre islas
-    SPEED_ISLAND  = 200,
-    SPEED_BETWEEN = 170,
-    ISLAND_RANGE  = 900,   -- trayectos de hasta esta distancia cuentan como "dentro de la isla"
+    SPEEDS = { 170, 200 }, -- se alternan en cada vuelo
 }
 
 -- El boton de la UI guarda su estado en un archivo (el script se reinicia al cambiar de Sea)
@@ -1172,6 +1170,7 @@ LocalPlayer.CharacterAdded:Connect(function()
     end)
 end)
 
+local SpeedIdx = 0
 local function TweenTo(targetCFrame)
     local char = LocalPlayer.Character
     local hrp = char and char:FindFirstChild("HumanoidRootPart")
@@ -1191,7 +1190,8 @@ local function TweenTo(targetCFrame)
         bv.Velocity = Vector3.new(0, 0, 0)
         bv.Parent = hrp
     end
-    local speed = (dist <= CFG.ISLAND_RANGE) and CFG.SPEED_ISLAND or CFG.SPEED_BETWEEN
+    SpeedIdx = SpeedIdx % #CFG.SPEEDS + 1
+    local speed = CFG.SPEEDS[SpeedIdx]
     local est = dist / speed
     local info = TweenInfo.new(est, Enum.EasingStyle.Linear, Enum.EasingDirection.Out)
     local fromPos = hrp.Position
@@ -1423,8 +1423,8 @@ CollectionService:GetInstanceAddedSignal("QuantumBringTag"):Connect(function(m)
     end)
 end)
 
--- Ritmo de golpes: 0.3 -> 0.2 -> 0.3 (se repite), con algun 0.4 de vez en cuando
-local ATTACK_PATTERN = { 0.4, 0.3, 0.2, 0.3, 0.4 }
+-- Ritmo de golpes: alterna 0.3 y 0.4
+local ATTACK_PATTERN = { 0.3, 0.4 }
 local ATTACK_SLOW = 0.4
 local ATTACK_SLOW_CHANCE = 0      -- 0 = ritmo fijo, sin golpes lentos al azar
 local AttackIdx = 1
