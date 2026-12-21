@@ -4181,6 +4181,7 @@ task.spawn(function()
         task.wait(30)
     end
 
+    local HopStart = tick()
     local lastLog = 0
     while IsActive() do
         Register()
@@ -4191,6 +4192,16 @@ task.spawn(function()
             for n in pairs(Mine()) do names[#names + 1] = n end
             table.sort(names)
             TPLog("HOP | yo=" .. me.Name .. " | cuentas activas aqui: " .. table.concat(names, ", ") .. " | debo irme=" .. tostring(leave))
+        end
+        -- Margen anti-crash: no saltar recien llegado (el cliente aun carga) ni a la vez que las otras cuentas
+        if leave then
+            local HOP_GRACE = 90   -- segundos minimos en el servidor antes de poder saltar
+            if tick() - HopStart < HOP_GRACE or not game:IsLoaded() or not (me.Character and me.Character:FindFirstChild("HumanoidRootPart")) then
+                leave = false
+            else
+                task.wait(math.random(5, 25))   -- escalonar: cada cuenta salta en un momento distinto
+                leave = IsActive() and MustLeave()
+            end
         end
         if leave then Hop() end
         task.wait(10)
