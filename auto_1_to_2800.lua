@@ -1098,7 +1098,7 @@ task.spawn(function()
             else allowed = total end
             if usedCount >= allowed then return end
 
-            if CFG.EXP_REDEEM_ALL_AT_ONCE then
+            if CFG.EXP_REDEEM_ALL_AT_ONCE or Third_Sea then   -- en Sea 3 se gastan todos los que sobren
                 for _, code in ipairs(EXP_CODES) do
                     if usedCount >= allowed then break end
                     if not ExpUsed[code] then
