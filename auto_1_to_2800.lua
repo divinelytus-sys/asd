@@ -129,7 +129,7 @@ end)
 -- 0.1 GRAFICOS AL MINIMO (sin texturas, materiales planos, sin particulas/sombras/ropa)
 --====================================================================
 local LOW_GFX    = true    -- false = desactiva todo este bloque
-local DISABLE_3D = false   -- true = NO dibuja el mundo 3D (pantalla negra, maximo FPS; el panel sigue visible)
+local DISABLE_3D = true   -- true = NO dibuja el mundo 3D (pantalla negra, maximo FPS; el panel sigue visible)
 
 local KILL_CLASSES = { Decal = true, Texture = true, SurfaceAppearance = true,
     Shirt = true, Pants = true, ShirtGraphic = true, Accessory = true }
