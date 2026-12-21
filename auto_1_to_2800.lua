@@ -10,6 +10,35 @@ local function IsActive()
     return getgenv().Auto1To2800Token == MY_TOKEN
 end
 
+--====================================================================
+-- CARPETA PROPIA: todos los archivos del script viven en workspace/Auto2800/
+-- (si el ejecutor no soporta carpetas, usa la raiz como antes)
+--====================================================================
+local A2800 = { Dir = "Auto2800" }
+pcall(function()
+    if makefolder and isfolder then
+        if not isfolder(A2800.Dir) then makefolder(A2800.Dir) end
+        if not isfolder(A2800.Dir) then A2800.Dir = nil end
+    else
+        A2800.Dir = nil
+    end
+end)
+function A2800.Path(name)
+    return A2800.Dir and (A2800.Dir .. "/" .. name) or name
+end
+-- Mueve los archivos viejos de la raiz a la carpeta (una sola vez, sin pisar los nuevos).
+-- Asi no se pierde la espera de 2 h del roll, el estado de raids, los tiempos, etc.
+function A2800.Migrate(new)
+    pcall(function()
+        if not (A2800.Dir and isfile and readfile and writefile) then return end
+        local name = string.match(new, "[^/]+$")
+        if isfile(name) and not isfile(new) then
+            writefile(new, readfile(name))
+            if delfile then delfile(name) end
+        end
+    end)
+end
+
 repeat task.wait() until game:IsLoaded() and game.Players.LocalPlayer:FindFirstChild("DataLoaded")
 
 local Players           = game:GetService("Players")
@@ -87,7 +116,8 @@ local CFG = {
 }
 
 -- El boton de la UI guarda su estado en un archivo (el script se reinicia al cambiar de Sea)
-local RAID_FILE = "RaidToggle_" .. string.gsub(LocalPlayer.Name, "[^%w_%-]", "_") .. ".txt"
+local RAID_FILE = A2800.Path("RaidToggle_" .. string.gsub(LocalPlayer.Name, "[^%w_%-]", "_") .. ".txt")
+A2800.Migrate(RAID_FILE)
 pcall(function()
     if isfile and readfile and isfile(RAID_FILE) then
         local v = string.match(readfile(RAID_FILE), "[01]")
@@ -209,7 +239,8 @@ local UnlockedGeppo = false
 getgenv().StatusLog = {}
 
 -- Errores a archivo (Auto2800_Errores_<cuenta>.txt) para poder depurar
-local ERR_FILE = "Auto2800_Errores_" .. string.gsub(LocalPlayer.Name, "[^%w_%-]", "_") .. ".txt"
+local ERR_FILE = A2800.Path("Auto2800_Errores_" .. string.gsub(LocalPlayer.Name, "[^%w_%-]", "_") .. ".txt")
+A2800.Migrate(ERR_FILE)
 local function LogError(msg)
     pcall(function()
         if not writefile then return end
@@ -1008,7 +1039,8 @@ end
 -- Registra origen, destino, distancia, tiempo estimado vs real, mision y estado.
 -- getgenv().TPSummary() imprime/guarda el resumen por mision (tiempo total de viaje).
 --====================================================================
-local TP_LOG_FILE = "TPLog_" .. string.gsub(LocalPlayer.Name, "[^%w_%-]", "_") .. ".txt"
+local TP_LOG_FILE = A2800.Path("TPLog_" .. string.gsub(LocalPlayer.Name, "[^%w_%-]", "_") .. ".txt")
+A2800.Migrate(TP_LOG_FILE)
 local TP_LOG_MIN  = 100          -- solo registra tweens de >= 100 studs (0 = todos)
 local TPStats     = {}
 
@@ -1055,7 +1087,8 @@ local function V3(v) return string.format("(%.0f,%.0f,%.0f)", v.X, v.Y, v.Z) end
 -- 2b. CODIGOS 2x EXP (pool unico) + REGISTRO DE TIEMPOS POR SEA
 --====================================================================
 local SAFE_NAME = string.gsub(LocalPlayer.Name, "[^%w_%-]", "_")
-local EXP_STATE_FILE = "Exp2x_" .. SAFE_NAME .. ".txt"
+local EXP_STATE_FILE = A2800.Path("Exp2x_" .. SAFE_NAME .. ".txt")
+A2800.Migrate(EXP_STATE_FILE)
 local ExpUsed = {}
 
 pcall(function()
@@ -1140,7 +1173,8 @@ task.spawn(function()
 end)
 
 -- Tiempos por hito (TiempoSeas_<cuenta>.txt): para saber si cumples 4 h Sea 1 / 5-8 h Sea 2 / <16 h total
-local TIME_FILE = "TiempoSeas_" .. SAFE_NAME .. ".txt"
+local TIME_FILE = A2800.Path("TiempoSeas_" .. SAFE_NAME .. ".txt")
+A2800.Migrate(TIME_FILE)
 local StartEpoch
 pcall(function()
     if isfile and readfile and isfile(TIME_FILE) then
@@ -1734,7 +1768,8 @@ end)
 -- El archivo guarda "fecha hora | epoch | resultado"; al reiniciar el script se lee el
 -- ultimo epoch, asi la espera de 2h sigue contando aunque salgas y vuelvas a entrar.
 -- Un archivo por cuenta: asi cada cuenta lleva su propia espera de 2h
-local FRUIT_LOG_FILE  = "FruitRollLog_" .. string.gsub(LocalPlayer.Name, "[^%w_%-]", "_") .. ".txt"
+local FRUIT_LOG_FILE  = A2800.Path("FruitRollLog_" .. string.gsub(LocalPlayer.Name, "[^%w_%-]", "_") .. ".txt")
+A2800.Migrate(FRUIT_LOG_FILE)
 local FRUIT_ROLL_WAIT = 2 * 60 * 60  -- 2 horas en segundos
 
 local function LoadLastFruitRoll()
@@ -1767,53 +1802,55 @@ getgenv().LastFruitRollTime = LoadLastFruitRoll()
 getgenv().FruitRollWait = FRUIT_ROLL_WAIT
 getgenv().FruitLogFile = FRUIT_LOG_FILE
 
--- Fruta aleatoria (Cousin/DLCBoxData, igual que Quantum). El servidor responde:
--- 1 = comprada, 2 = falta dinero, 3 = requiere Lv 50.
+-- Fruta aleatoria (RF/GachaNetworkRF, caja "ZiolesGacha").
+-- Un solo intento cada 2h: la hora se guarda ANTES de llamar al remote, asi no se repite
+-- aunque el servidor no conteste, falle la compra o cambies de servidor.
 task.spawn(function()
+    local result = "-"
     while IsActive() and task.wait(1) do
         pcall(function()
             local data = LocalPlayer:FindFirstChild("Data")
-            local char = LocalPlayer.Character
-            if not data or not char then return end
-            local lv   = data.Level.Value
-            local beli = data.Beli.Value
-            if lv < 50 then return end
-            -- El juego ahora usa RF/GachaNetworkRF (caja "ZiolesGacha"), ya no Cousin/DLCBoxData.
-            -- Espera de 2h desde el ultimo roll registrado (persistente via archivo)
+            if not data or not LocalPlayer.Character or data.Level.Value < 50 then return end
+
             local remaining = FRUIT_ROLL_WAIT - (os.time() - (getgenv().LastFruitRollTime or 0))
             if remaining > 0 then
-                getgenv().LastFruitRoll = string.format("proximo roll en %dm", math.ceil(remaining / 60))
+                getgenv().LastFruitRoll = string.format("proximo en %dh %02dm | %s",
+                    math.floor(remaining / 3600), math.floor(remaining % 3600 / 60), result)
                 return
             end
-            if tick() - (getgenv().LastGachaTry or 0) < 30 then return end
-            getgenv().LastGachaTry = tick()
-            local net = ReplicatedStorage:WaitForChild("Modules"):WaitForChild("Net")
-            local rf = net:FindFirstChild("RF/GachaNetworkRF")
+
+            local mods = ReplicatedStorage:FindFirstChild("Modules")
+            local net = mods and mods:FindFirstChild("Net")
+            local rf = net and net:FindFirstChild("RF/GachaNetworkRF")
             if not rf then
                 getgenv().LastFruitRoll = "no existe RF/GachaNetworkRF"
                 return
             end
-            local chk = rf:InvokeServer({ SpokeNPC = "Blox Fruit Gacha", Context = "Check", BoxName = "ZiolesGacha" })
-            if type(chk) ~= "table" then
-                getgenv().LastFruitRoll = "Check=" .. tostring(chk)
-                return
-            end
-            local cd = chk.Cooldown
-            local cdOk = (not cd) or cd.RequirementMet ~= false
-            getgenv().LastFruitRoll = "Gacha ok=" .. tostring(chk.RequirementsMet)
-                .. " cd=" .. tostring(cdOk)
-                .. " $=" .. tostring(chk.Price and chk.Price.Value)
-            if chk.RequirementsMet == true and cdOk then
-                local r1, r2 = rf:InvokeServer({ Context = "Purchase", BoxName = "ZiolesGacha" })
-                -- Guardar hora del roll en el archivo e iniciar la espera de 2h
-                getgenv().LastFruitRollTime = os.time()
-                TPLog("COMPRA FRUTA (gacha) | r1=" .. tostring(r1) .. " | estado=" .. tostring(CurrentStatusText))
-                LogFruitRoll("Compra=" .. tostring(r1))
-                getgenv().LastFruitRoll = "Compra=" .. tostring(r1)
-                    .. " ok=" .. tostring(type(r2) == "table" and r2.RequirementsMet)
-                SetStatus("Fruta: compra enviada")
-                task.wait(1)
-            end
+
+            getgenv().LastFruitRollTime = os.time()
+            LogFruitRoll("Intento")
+            result = "esperando respuesta"
+
+            -- hilo aparte: si InvokeServer se cuelga, este bucle sigue vivo
+            task.spawn(function()
+                local ok, err = pcall(function()
+                    local chk = rf:InvokeServer({ SpokeNPC = "Blox Fruit Gacha", Context = "Check", BoxName = "ZiolesGacha" })
+                    if type(chk) ~= "table" then
+                        result = "Check=" .. tostring(chk)
+                        return
+                    end
+                    local cd = chk.Cooldown
+                    if chk.RequirementsMet ~= true or (cd and cd.RequirementMet == false) then
+                        result = "no se pudo (dinero o cooldown)"
+                        return
+                    end
+                    local r1 = rf:InvokeServer({ Context = "Purchase", BoxName = "ZiolesGacha" })
+                    result = "Compra=" .. tostring(r1)
+                    SetStatus("Fruta: compra enviada")
+                end)
+                if not ok then result = "error: " .. tostring(err) end
+                TPLog("FRUTA | " .. result)
+            end)
         end)
 
         -- Cerrar ventana del Spinner si aparece (Quantum)
@@ -2582,7 +2619,8 @@ local function FindMeleeTool(m)
     return nil
 end
 
-local MELEE_MASTERY_FILE = "MeleeMastery_" .. string.gsub(LocalPlayer.Name, "[^%w_%-]", "_") .. ".txt"
+local MELEE_MASTERY_FILE = A2800.Path("MeleeMastery_" .. string.gsub(LocalPlayer.Name, "[^%w_%-]", "_") .. ".txt")
+A2800.Migrate(MELEE_MASTERY_FILE)
 local MeleeMasteryMemory = {}
 pcall(function()
     if isfile and isfile(MELEE_MASTERY_FILE) and readfile then
@@ -4091,13 +4129,13 @@ task.spawn(function()
     -- (CuentaActiva_<nombre>.txt) con la hora cada 10 s; solo cuentan los que se actualizaron hace < 40 s.
     -- Asi no se acumulan cuentas viejas y no hay choques al escribir (cada cuenta, su archivo).
     local PREFIX, FRESH = "CuentaActiva_", 40
-    local FILE = "MisCuentas.txt"   -- respaldo si el ejecutor no tiene listfiles
+    local FILE = A2800.Path("MisCuentas.txt")   -- respaldo si el ejecutor no tiene listfiles
     local EXTRA = {}  -- opcional: nombres fijos extra, ej. { "Usuario1" }
     local Players = game:GetService("Players")
     local me = Players.LocalPlayer
 
     local function Register()
-        pcall(function() writefile(PREFIX .. me.Name .. ".txt", tostring(os.time())) end)
+        pcall(function() writefile(A2800.Path(PREFIX .. me.Name .. ".txt"), tostring(os.time())) end)
         if not listfiles then
             pcall(function()
                 local old = isfile(FILE) and readfile(FILE) or ""
@@ -4111,7 +4149,7 @@ task.spawn(function()
         for _, n in ipairs(EXTRA) do set[string.lower(n)] = true end
         local listed = false
         if listfiles then
-            for _, dir in ipairs({ "", "." }) do
+            for _, dir in ipairs({ A2800.Dir or "", "." }) do
                 local ok, files = pcall(listfiles, dir)
                 if ok and type(files) == "table" then
                     listed = true
