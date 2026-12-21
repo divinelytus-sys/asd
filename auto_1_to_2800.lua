@@ -1836,8 +1836,9 @@ local QUEST_DATA = {
         { upper = 449, mon = "Fishman Commando", quest = "FishmanQuest", qlv = 2, cq = CFrame.new(61122.5625, 18.4716396, 1568.16504), cm = CFrame.new(60946.6094, 48.6735229, 1525.916871) },
         { upper = 474, mon = "God's Guard", quest = "SkyExp1Quest", qlv = 1, cq = CFrame.new(-4721.71436, 845.277161, -1954.20105), cm = CFrame.new(-4716.95703, 853.089722, -1933.925427) },
         { upper = 524, mon = "Shanda", quest = "SkyExp1Quest", qlv = 2, cq = CFrame.new(-7859.09814, 5544.19043, -381.476196, -0.422592998, 0, 0.906319618, 0, 1, 0, -0.906319618, 0, -0.422592998), cm = CFrame.new(-7904.57373, 5584.37646, -459.62973, 0.65171206, 5.11171692e-08, 0.758466363, -4.76232476e-09, 1, -6.33034247e-08, -0.758466363, 3.76435416e-08, 0.65171206) },
-        { upper = 549, mon = "Royal Squad", quest = "SkyExp2Quest", qlv = 1, cq = CFrame.new(-7906.81592, 5634.6626, -1411.99194, 0, 0, -1, 0, 1, 0, 1, 0, 0), cm = CFrame.new(-7555.04199, 5606.90479, -1303.24744, -0.896107852, -9.6057462e-10, -0.443836004, -4.24974544e-09, 1, 6.41599973e-09, 0.443836004, 7.63560326e-09, -0.896107852) },
-        { upper = 624, mon = "Royal Soldier", quest = "SkyExp2Quest", qlv = 2, cq = CFrame.new(-7906.81592, 5634.6626, -1411.99194, 0, 0, -1, 0, 1, 0, 1, 0, 0), cm = CFrame.new(-7837.31152, 5649.65186, -1791.08582, -0.716008604, 0.0104285581, -0.698013008, 5.02521061e-06, 0.99988848, 0.0149335321, 0.69809103, 0.0106890313, -0.715928733) },
+        -- Sky Quest Giver 2 (Royal Squad / Royal Soldier): antes cq = CFrame.new(-7906.81592, 5634.6626, -1411.99194)
+        { upper = 549, mon = "Royal Squad", quest = "SkyExp2Quest", qlv = 1, cq = CFrame.new(-7033.10, 5590.57, 1353.11), cm = CFrame.new(-7555.04199, 5606.90479, -1303.24744, -0.896107852, -9.6057462e-10, -0.443836004, -4.24974544e-09, 1, 6.41599973e-09, 0.443836004, 7.63560326e-09, -0.896107852) },
+        { upper = 624, mon = "Royal Soldier", quest = "SkyExp2Quest", qlv = 2, cq = CFrame.new(-7033.10, 5590.57, 1353.11), cm = CFrame.new(-7837.31152, 5649.65186, -1791.08582, -0.716008604, 0.0104285581, -0.698013008, 5.02521061e-06, 0.99988848, 0.0149335321, 0.69809103, 0.0106890313, -0.715928733) },
         { upper = 649, mon = "Galley Pirate", quest = "FountainQuest", qlv = 1, cq = CFrame.new(5263.49, 74.91, 4087.62), cm = CFrame.new(5569.80518, 38.5269432, 3849.01196, 0.896460414, 3.98027495e-08, 0.443124533, -1.34262139e-08, 1, -6.26611296e-08, -0.443124533, 5.02237434e-08, 0.896460414) },
         { upper = math.huge, mon = "Galley Captain", quest = "FountainQuest", qlv = 2, cq = CFrame.new(5263.49, 74.91, 4087.62), cm = CFrame.new(5782.90186, 94.5326462, 4716.78174, 0.361808896, -1.24757526e-06, -0.932252586, 2.16989656e-06, 1, -4.96097414e-07, 0.932252586, -1.84339774e-06, 0.361808896) },
     },
@@ -2001,6 +2002,60 @@ local function GetQuestNPCCFrame(questName, hintCF)
     return ok and cf or nil
 end
 
+-- NPC de mision buscado en el mapa por su NOMBRE EXACTO (Workspace.NPCs, luego ReplicatedStorage.NPCs,
+-- y como ultimo recurso cualquier descendiente de Workspace). Si hay varios con ese nombre se queda con
+-- el mas cercano a hintCF; minY descarta los del piso de abajo (ej. cielo alto: Y >= SKY_HIGH_MIN_Y).
+local QUEST_NPC_NAME = {
+    SkyExp2Quest = "Sky Quest Giver 2",   -- Royal Squad / Royal Soldier
+}
+local function NPCModelCFrame(m)
+    if m:IsA("BasePart") then return m.CFrame end
+    if m:IsA("Model") then
+        local r = m:FindFirstChild("HumanoidRootPart") or m.PrimaryPart
+        if r then return r.CFrame end
+        local ok, pv = pcall(function() return m:GetPivot() end)
+        if ok then return pv end
+    end
+    return nil
+end
+
+local function FindQuestNPCByName(questName, hintCF, minY)
+    local npcName = QUEST_NPC_NAME[questName]
+    if not npcName then return nil end
+    local cands = {}
+    local function consider(inst)
+        local c = NPCModelCFrame(inst)
+        if c and (not minY or c.Position.Y >= minY) then table.insert(cands, c) end
+    end
+    for _, root in ipairs({ Workspace:FindFirstChild("NPCs"), ReplicatedStorage:FindFirstChild("NPCs") }) do
+        if root then
+            for _, ch in ipairs(root:GetChildren()) do
+                if ch.Name == npcName then consider(ch) end
+            end
+        end
+    end
+    if #cands == 0 then
+        -- ultimo recurso: buscar el nombre exacto en todo el Workspace
+        for _, d in ipairs(Workspace:GetDescendants()) do
+            if d.Name == npcName and (d:IsA("Model") or d:IsA("BasePart")) then consider(d) end
+        end
+    end
+    if #cands == 0 then return nil end
+    local best, bestD = cands[1], math.huge
+    if hintCF then
+        for _, c in ipairs(cands) do
+            local d = (c.Position - hintCF.Position).Magnitude
+            if d < bestD then best, bestD = c, d end
+        end
+    end
+    local key = tostring(questName) .. V3(best.Position)
+    if getgenv().LastNPCByName ~= key then
+        getgenv().LastNPCByName = key
+        TPLog(string.format("QUESTNPC por nombre | %s | %s | candidatos=%d", npcName, V3(best.Position), #cands))
+    end
+    return best
+end
+
 -- Busca en vivo la posicion de un mob (spawns del mapa o mob ya cargado); nearCF desempata entre varios spawns
 local function FindMobCFrame(mon, nearCF)
     local best, bestD
@@ -2038,6 +2093,10 @@ local UPPER_SKY_MOBS = { ["Shanda"] = true, ["Royal Squad"] = true, ["Royal Sold
 -- asi no persigue mobs caidos al vacio ni se aleja del spawn. Ajusta si tu zona es mas grande.
 local SKY_ZONE_RADIUS = 400
 local SKY_ZONE_DY     = 80
+-- Royal Soldier: si al esperar esta a mas de esto del centro de los spawns, primero vuela alli y luego se queda quieto
+local SKY_HOLD_RADIUS = 120
+-- Royal Soldier: radio alrededor del NPC de la mision en el que se considera "ya esta ahi" (se queda quieto)
+local SKY_NPC_HOLD_RADIUS = 30
 -- Solo mobs de Upper Skylands necesitan subir por el portal
 local SKY_CLIMB_MOBS = { ["Shanda"] = true, ["Royal Squad"] = true, ["Royal Soldier"] = true }
 
@@ -2467,7 +2526,9 @@ function CheckLevel()
     if not e then return end
 
     -- NPC de la mision: lo que diga el juego; respaldo = coordenadas guardadas
-    local cq = GetQuestNPCCFrame(e.quest, e.cq) or e.cq
+    -- 1) por nombre exacto en el mapa  2) lo que diga el juego (GuideModule)  3) coordenadas guardadas
+    local cq = FindQuestNPCByName(e.quest, e.cq, UPPER_SKY_MOBS[e.mon] and SKY_HIGH_MIN_Y or nil)
+            or GetQuestNPCCFrame(e.quest, e.cq) or e.cq
     -- Mob: en Sea 1 (rework) manda el spawn real; en el resto, el dato guardado y si falta, el spawn real
     local cm = e.cm
     if First_Sea or not cm then
@@ -3586,18 +3647,46 @@ local function FarmCurrentQuest()
     -- Sin mobs vivos: esperar el respawn en el CENTRO de sus spawns, a la altura de farmeo (PosY),
     -- asi el primero que aparece ya queda a rango de golpe y no hay que bajar a atacarlo.
     local spawnPos = spawnCenter
-    SetStatus("Esperando spawn de " .. tostring(Ms) .. "...")
+    do
+        -- Estado informativo: cuantos mobs vivos hay en total / dentro de la zona y a que distancia del centro estas
+        local alive, inZ = 0, 0
+        for _, mob in ipairs(Workspace.Enemies:GetChildren()) do
+            local h, r = mob:FindFirstChild("Humanoid"), mob:FindFirstChild("HumanoidRootPart")
+            if h and r and h.Health > 0 and IsTargetMobName(mob.Name, Ms) then
+                alive += 1
+                if InZone(r.Position) then inZ += 1 end
+            end
+        end
+        local me = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+        local ref = (Ms == "Royal Soldier" and CFrameQ) and CFrameQ.Position or spawnCenter
+        local dC = me and math.floor((Vector3.new(me.Position.X, 0, me.Position.Z) - Vector3.new(ref.X, 0, ref.Z)).Magnitude) or -1
+        SetStatus(string.format("Esperando spawn de %s... (vivos: %d, en zona: %d, a %d studs del punto de espera)", tostring(Ms), alive, inZ, dC))
+    end
     local waitCF = CFrame.new(spawnPos + Vector3.new(0, math.clamp(PosY, 5, 25), 0))
-    -- Royal Soldier (cielo): al esperar se queda EXACTAMENTE donde esta, sin ir a ningun lado
+    -- Royal Soldier (cielo): espera junto al NPC que da la mision y se queda quieto ahi
     local holdStill = (Ms == "Royal Soldier")
+    if holdStill and CFrameQ then
+        waitCF = CFrame.new(CFrameQ.Position + Vector3.new(0, 3, 0))
+    end
     local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
     if not hrp then return end
-    local holdCF = hrp.CFrame
-    if not holdStill and (hrp.Position - waitCF.Position).Magnitude > 10 then
+    local needMove
+    if holdStill then
+        -- Solo se queda quieto si YA esta cerca del NPC de la mision; si no, va una vez hasta el
+        local dx, dz = hrp.Position.X - waitCF.Position.X, hrp.Position.Z - waitCF.Position.Z
+        local near = math.sqrt(dx * dx + dz * dz) <= SKY_NPC_HOLD_RADIUS
+                     and math.abs(hrp.Position.Y - waitCF.Position.Y) <= 30
+        needMove = not near
+        if needMove then TPLog("ESPERA | Royal Soldier: yendo al NPC de la mision a esperar") end
+    else
+        needMove = (hrp.Position - waitCF.Position).Magnitude > 10
+    end
+    if needMove then
         TweenTo(waitCF)
     end
     hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
     if not hrp then return end
+    local holdCF = hrp.CFrame
     local bv = hrp:FindFirstChild("BodyClip")
     if not bv then
         bv = Instance.new("BodyVelocity")
