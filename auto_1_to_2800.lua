@@ -2170,6 +2170,36 @@ local function RestoreCamera()
     pcall(function() Workspace.CurrentCamera.CameraType = Enum.CameraType.Custom end)
 end
 
+-- Rompe las nubes que tapan la subida: va a cada punto y golpea las que sigan puestas
+function BreakClouds()
+    local done = {}
+    for _, spot in ipairs(CLOUD_SPOTS) do
+        if not IsActive() then break end
+        for _, cloud in ipairs(GetCloudsNear(spot, done)) do
+            done[cloud] = true
+            if cloud.CanCollide and cloud.Transparency < 0.9 then
+                SetStatus("Cielo: rompiendo nubes...")
+                TweenTo(CFrame.new(spot))
+                StandNear(cloud, spot)
+                local char = LocalPlayer.Character
+                local hum = char and char:FindFirstChildOfClass("Humanoid")
+                if hum and not char:FindFirstChildOfClass("Tool") then
+                    for _, t in ipairs(LocalPlayer.Backpack:GetChildren()) do
+                        if t:IsA("Tool") and t.ToolTip == "Melee" then hum:EquipTool(t) break end
+                    end
+                end
+                local snap = CloudSnapshot(cloud)
+                for i = 1, 6 do
+                    if not IsActive() or CloudBroken(cloud, snap) then break end
+                    ClickCloud(cloud, i, i > 1) -- primero remoto, luego clic real
+                    task.wait(0.4)
+                end
+            end
+        end
+    end
+    RestoreCamera()
+end
+
 -- ¿Estamos en la zona del cielo normal (donde estan las nubes)?
 local function InSkyZone()
     local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
@@ -2195,6 +2225,7 @@ local function GoUpperSkyInner()
     SetStatus("Volando a la entrada del portal del cielo...")
     local t0 = tick()
     while IsActive() and tick() - t0 < 60 do
+        BreakClouds()
         if SkyPortal(SKY_HIGH, "subir a Upper Skylands", CLOUD_SPOTS[1]) then
             SetStatus("Ya subimos a Upper Skylands!")
             return true
@@ -3242,6 +3273,20 @@ local function HandleSea2ToSea3()
                     task.wait(0.25)
                 end
             end
+            -- si tras la combinacion sigue en el mismo paso, cuenta como fallo; a los 3, reset
+            task.wait(2)
+            if CommF_:InvokeServer("BartiloQuestProgress", "Bartilo") == 2 then
+                getgenv().PlateFails = (getgenv().PlateFails or 0) + 1
+                SetStatus("Placas: fallo " .. getgenv().PlateFails .. "/3")
+                if getgenv().PlateFails >= 3 then
+                    getgenv().PlateFails = 0
+                    local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+                    if hum then hum.Health = 0 end
+                    task.wait(8)
+                end
+            else
+                getgenv().PlateFails = 0
+            end
         end
         return
     end
@@ -3322,6 +3367,16 @@ local function HandleSea2ToSea3()
     elseif zCheck == 0 then
         local indra = Workspace.Enemies:FindFirstChild("rip_indra")
         if indra then
+            -- reset del personaje cuando rip_indra muera
+            local h = indra:FindFirstChildOfClass("Humanoid")
+            if h and getgenv().IndraHum ~= h then
+                getgenv().IndraHum = h
+                h.Died:Connect(function()
+                    task.wait(3)
+                    local me = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+                    if me and IsActive() then me.Health = 0 end
+                end)
+            end
             KillTargetMob(indra)
         else
             TweenTo(CFrame.new(-1928.50, 12.17, 1738.34))
@@ -3731,5 +3786,44 @@ task.spawn(function()
                 end
             end
         end
+    end
+end)
+
+-- DIALOGOS: si sale la ventana de texto, da clic para continuar
+task.spawn(function()
+    local vim = game:GetService("VirtualInputManager")
+    while IsActive() and task.wait(0.6) do
+        pcall(function()
+            local main = game:GetService("Players").LocalPlayer.PlayerGui:FindFirstChild("Main")
+            local dialog = main and main:FindFirstChild("Dialogue")
+            if dialog and dialog.Visible then
+                local v = workspace.CurrentCamera.ViewportSize
+                local x, y = v.X / 2, v.Y * 0.75
+                -- si hay opciones, clic siempre en la PRIMERA (la de mas arriba)
+                local first
+                for _, d in ipairs(dialog:GetDescendants()) do
+                    if (d:IsA("TextButton") or d:IsA("ImageButton")) and d.AbsoluteSize.X > 0 then
+                        local shown, o = true, d
+                        while o and o:IsA("GuiObject") do
+                            if not o.Visible then shown = false break end
+                            o = o.Parent
+                        end
+                        -- ignora botones que cubren toda la pantalla (solo sirven para continuar)
+                        if shown and d.AbsoluteSize.Y < v.Y * 0.4
+                           and (not first or d.AbsolutePosition.Y < first.AbsolutePosition.Y) then
+                            first = d
+                        end
+                    end
+                end
+                if first then
+                    local inset = game:GetService("GuiService"):GetGuiInset()
+                    x = first.AbsolutePosition.X + first.AbsoluteSize.X / 2
+                    y = first.AbsolutePosition.Y + first.AbsoluteSize.Y / 2 + inset.Y
+                end
+                vim:SendMouseButtonEvent(x, y, 0, true, game, 0)
+                task.wait(0.05)
+                vim:SendMouseButtonEvent(x, y, 0, false, game, 0)
+            end
+        end)
     end
 end)
