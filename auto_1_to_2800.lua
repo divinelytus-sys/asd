@@ -1552,6 +1552,15 @@ pcall(function()
     end
 end)
 
+-- Diagnostico de ataque: dice por que NO se pego (max 1 linea cada 10 s por motivo)
+local AtkWarnT = {}
+local function AtkWhy(key, msg)
+    if tick() - (AtkWarnT[key] or 0) < 10 then return end
+    AtkWarnT[key] = tick()
+    local h = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+    TPLog("ATAQUE | " .. msg .. " | pos=" .. (h and V3(h.Position) or "?") .. " | suelo=" .. tostring(getgenv().GroundMode))
+end
+
 local function QuantumFastAttack(primaryMob)
     if tick() - LastAttackTick < ATTACK_INTERVAL then return end
     LastAttackTick = tick()
@@ -1565,8 +1574,9 @@ local function QuantumFastAttack(primaryMob)
         local hrp = char and (char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart)
         local hum = char and char:FindFirstChildOfClass("Humanoid")
         local tool = char and char:FindFirstChildOfClass("Tool")
-        if not hrp or not tool then return end
-        if not ATK_TOOLTIPS[tool.ToolTip] then return end
+        if not hrp then return end
+        if not tool then AtkWhy("notool", "sin arma equipada") return end
+        if not ATK_TOOLTIPS[tool.ToolTip] then AtkWhy("tip", "arma con ToolTip no valido: " .. tostring(tool.Name) .. "/" .. tostring(tool.ToolTip)) return end
 
         AtkLoadRemotes()
 
@@ -1595,6 +1605,9 @@ local function QuantumFastAttack(primaryMob)
             table.insert(hitTargets, { cands[i][1], cands[i][2] })
         end
 
+        if #hitTargets == 0 then
+            AtkWhy("notarget", "ningun mob vivo a <= " .. ATK_RANGE .. " studs (mob objetivo: " .. tostring(primaryMob and primaryMob.Name) .. ")")
+        end
         if #hitTargets > 0 then
             if AtkRegAttack and AtkRegHit then
                 AtkRegAttack:FireServer(FastAttackDelay)
@@ -3833,30 +3846,55 @@ end)
 
 -- AUTO HOP: si dos cuentas tuyas caen en el mismo server, una se cambia
 task.spawn(function()
-    local FILE = "MisCuentas.txt"
-    local EXTRA = {}  -- si en celular no se detectan solas: { "Usuario1", "Usuario2" }
+    -- Cuentas que estan corriendo AHORITA en este aparato: cada cuenta escribe su propio archivo
+    -- (CuentaActiva_<nombre>.txt) con la hora cada 10 s; solo cuentan los que se actualizaron hace < 40 s.
+    -- Asi no se acumulan cuentas viejas y no hay choques al escribir (cada cuenta, su archivo).
+    local PREFIX, FRESH = "CuentaActiva_", 40
+    local FILE = "MisCuentas.txt"   -- respaldo si el ejecutor no tiene listfiles
+    local EXTRA = {}  -- opcional: nombres fijos extra, ej. { "Usuario1" }
     local Players = game:GetService("Players")
     local me = Players.LocalPlayer
 
-    local function Mine()
-        local set = {}
-        for _, n in ipairs(EXTRA) do set[string.lower(n)] = true end
-        pcall(function()
-            if isfile(FILE) then
-                for n in string.gmatch(readfile(FILE), "[%w_]+") do set[string.lower(n)] = true end
-            end
-        end)
-        return set
+    local function Register()
+        pcall(function() writefile(PREFIX .. me.Name .. ".txt", tostring(os.time())) end)
+        if not listfiles then
+            pcall(function()
+                local old = isfile(FILE) and readfile(FILE) or ""
+                if not string.find(old, me.Name, 1, true) then writefile(FILE, old .. me.Name .. "\n") end
+            end)
+        end
     end
 
-    -- se vuelve a anotar si otra cuenta sobrescribio el archivo
-    local function Register()
-        pcall(function()
-            if not Mine()[string.lower(me.Name)] or not isfile(FILE) or not string.find(readfile(FILE), me.Name, 1, true) then
-                local old = isfile(FILE) and readfile(FILE) or ""
-                writefile(FILE, old .. me.Name .. "\n")
+    local function Mine()
+        local set = { [string.lower(me.Name)] = true }
+        for _, n in ipairs(EXTRA) do set[string.lower(n)] = true end
+        local listed = false
+        if listfiles then
+            for _, dir in ipairs({ "", "." }) do
+                local ok, files = pcall(listfiles, dir)
+                if ok and type(files) == "table" then
+                    listed = true
+                    for _, path in ipairs(files) do
+                        local name = string.match(path, PREFIX .. "([%w_]+)%.txt$")
+                        if name then
+                            pcall(function()
+                                local t = tonumber(readfile(path))
+                                if t and math.abs(os.time() - t) <= FRESH then set[string.lower(name)] = true end
+                            end)
+                        end
+                    end
+                    break
+                end
             end
-        end)
+        end
+        if not listed then
+            pcall(function()
+                if isfile(FILE) then
+                    for n in string.gmatch(readfile(FILE), "[%w_]+") do set[string.lower(n)] = true end
+                end
+            end)
+        end
+        return set
     end
 
     -- solo se va la cuenta que va despues en orden alfabetico; la otra se queda
@@ -3870,24 +3908,50 @@ task.spawn(function()
     end
 
     local function Hop()
+        local tried = 0
         local sb = game:GetService("ReplicatedStorage"):FindFirstChild("__ServerBrowser")
-        if not sb then return end
-        for page = 1, 20 do
-            local ok, list = pcall(function() return sb:InvokeServer(page) end)
-            if ok and type(list) == "table" then
-                for jobId, info in pairs(list) do
-                    if jobId ~= game.JobId and type(info) == "table" and (info.Count or 99) < 10 then
-                        pcall(function() sb:InvokeServer("teleport", jobId) end)
-                        task.wait(8) -- si el server fallo, prueba otro
+        if sb then
+            for page = 1, 20 do
+                if not IsActive() or not MustLeave() then return end   -- ya no hace falta irse
+                local ok, list = pcall(function() return sb:InvokeServer(page) end)
+                if ok and type(list) == "table" then
+                    for jobId, info in pairs(list) do
+                        if jobId ~= game.JobId and type(info) == "table" and (info.Count or 99) < 10 then
+                            tried += 1
+                            TPLog("HOP | teleport a servidor " .. tostring(jobId) .. " (jugadores=" .. tostring(info.Count) .. ")")
+                            pcall(function() sb:InvokeServer("teleport", jobId) end)
+                            task.wait(8) -- si el server fallo, prueba otro
+                            if not MustLeave() then return end
+                        end
                     end
+                else
+                    TPLog("HOP | ServerBrowser pagina " .. page .. " fallo: ok=" .. tostring(ok) .. " tipo=" .. typeof(list))
+                    break
                 end
             end
+        else
+            TPLog("HOP | no existe __ServerBrowser")
+        end
+        -- Respaldo: si el navegador de servidores no sirvio, pedir otro servidor a Roblox
+        if tried == 0 and MustLeave() then
+            TPLog("HOP | respaldo: TeleportService:Teleport(PlaceId)")
+            pcall(function() game:GetService("TeleportService"):Teleport(game.PlaceId, me) end)
+            task.wait(15)
         end
     end
 
+    local lastLog = 0
     while IsActive() do
         Register()
-        if MustLeave() then Hop() end
+        local leave = MustLeave()
+        if tick() - lastLog > 60 then
+            lastLog = tick()
+            local names = {}
+            for n in pairs(Mine()) do names[#names + 1] = n end
+            table.sort(names)
+            TPLog("HOP | yo=" .. me.Name .. " | cuentas activas aqui: " .. table.concat(names, ", ") .. " | debo irme=" .. tostring(leave))
+        end
+        if leave then Hop() end
         task.wait(10)
     end
 end)
