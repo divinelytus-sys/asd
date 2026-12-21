@@ -72,6 +72,11 @@ local CFG = {
     EXP_REDEEM_ALL_AT_ONCE = false, -- true = canjea todos seguidos (solo si en tu juego el tiempo se ACUMULA)
 
     RAID_NAME = "Flame",
+
+    -- Velocidad de vuelo (studs/s): dentro de una isla y entre islas
+    SPEED_ISLAND  = 200,
+    SPEED_BETWEEN = 170,
+    ISLAND_RANGE  = 900,   -- trayectos de hasta esta distancia cuentan como "dentro de la isla"
 }
 
 -- El boton de la UI guarda su estado en un archivo (el script se reinicia al cambiar de Sea)
@@ -259,17 +264,18 @@ task.spawn(function()
         local vp = Workspace.CurrentCamera.ViewportSize
         vpX, vpY = vp.X, vp.Y
     end)
-    local CARD_W      = math.clamp(vpX - 24, 380, 660)
-    local COLLAPSED_H = 128
-    local PANEL_H     = math.clamp(vpY - 220, 240, 400)
+    local CARD_W      = math.clamp(vpX - 24, 380, 590)
+    local CX          = 84   -- el contenido empieza a la derecha del logo
+    local COLLAPSED_H = 110
+    local PANEL_H     = math.clamp(vpY - 200, 220, 340)
     local expanded    = false
 
     -- Colores del texto enriquecido
-    local C_HEAD = "rgb(178,128,255)"   -- violeta sombra
-    local C_OK   = "rgb(140,255,200)"
-    local C_NOW  = "rgb(255,92,132)"    -- carmesi
-    local C_DIM  = "rgb(140,128,168)"
-    local C_TXT  = "rgb(232,224,250)"
+    local C_HEAD = "rgb(168,120,225)"   -- violeta apagado
+    local C_OK   = "rgb(120,215,170)"
+    local C_NOW  = "rgb(226,62,96)"     -- carmesi
+    local C_DIM  = "rgb(118,108,138)"
+    local C_TXT  = "rgb(214,206,228)"
 
     local function esc(s)
         s = tostring(s)
@@ -421,40 +427,155 @@ task.spawn(function()
     sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
     sg.Parent = parentGui
 
+    local IRON = Color3.fromRGB(104, 96, 120)
+
+    -- Tarjeta: esquinas casi rectas, metal oscuro
     local card = Instance.new("Frame")
     card.Size = UDim2.new(0, CARD_W, 0, COLLAPSED_H)
-    card.Position = UDim2.new(0.5, -CARD_W / 2, 0, 12)
+    card.Position = UDim2.new(0.5, -CARD_W / 2, 0, 10)
     card.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-    card.BackgroundTransparency = 0.05
+    card.BackgroundTransparency = 0.03
     card.BorderSizePixel = 0
     card.ClipsDescendants = true
     card.Parent = sg
 
     local corner = Instance.new("UICorner")
-    corner.CornerRadius = UDim.new(0, 18)
+    corner.CornerRadius = UDim.new(0, 3)
     corner.Parent = card
 
     local bgGrad = Instance.new("UIGradient")
     bgGrad.Color = ColorSequence.new({
-        ColorSequenceKeypoint.new(0, Color3.fromRGB(24, 12, 44)),
-        ColorSequenceKeypoint.new(0.55, Color3.fromRGB(10, 6, 20)),
-        ColorSequenceKeypoint.new(1, Color3.fromRGB(3, 2, 8))
+        ColorSequenceKeypoint.new(0, Color3.fromRGB(20, 15, 26)),
+        ColorSequenceKeypoint.new(0.6, Color3.fromRGB(8, 6, 12)),
+        ColorSequenceKeypoint.new(1, Color3.fromRGB(2, 2, 5))
     })
     bgGrad.Rotation = 90
     bgGrad.Parent = card
 
     local stroke = Instance.new("UIStroke")
-    stroke.Thickness = 3
+    stroke.Thickness = 2.5
     stroke.Parent = card
 
     local strokeGrad = Instance.new("UIGradient")
     strokeGrad.Color = ColorSequence.new({
-        ColorSequenceKeypoint.new(0.0, Color3.fromRGB(150, 70, 255)),
-        ColorSequenceKeypoint.new(0.35, Color3.fromRGB(28, 14, 60)),
-        ColorSequenceKeypoint.new(0.65, Color3.fromRGB(255, 50, 100)),
-        ColorSequenceKeypoint.new(1.0, Color3.fromRGB(150, 70, 255))
+        ColorSequenceKeypoint.new(0.0, Color3.fromRGB(100, 92, 116)),
+        ColorSequenceKeypoint.new(0.3, Color3.fromRGB(12, 9, 16)),
+        ColorSequenceKeypoint.new(0.55, Color3.fromRGB(165, 26, 58)),
+        ColorSequenceKeypoint.new(0.8, Color3.fromRGB(12, 9, 16)),
+        ColorSequenceKeypoint.new(1.0, Color3.fromRGB(100, 92, 116))
     })
     strokeGrad.Parent = stroke
+
+    -- Humo sombrio (detras de todo el contenido): bolas grandes y casi transparentes que suben y se disuelven
+    local smoke = Instance.new("Frame")
+    smoke.Size = UDim2.new(1, 0, 1, 0)
+    smoke.BackgroundTransparency = 1
+    smoke.BorderSizePixel = 0
+    smoke.ClipsDescendants = true
+    smoke.Active = false
+    smoke.Parent = card
+
+    local SMOKE_COLORS = {
+        Color3.fromRGB(92, 84, 110), Color3.fromRGB(60, 42, 96),
+        Color3.fromRGB(74, 70, 84), Color3.fromRGB(120, 30, 56),
+    }
+    local puffs = {}
+    for i = 1, 12 do
+        local f = Instance.new("Frame")
+        f.AnchorPoint = Vector2.new(0.5, 0.5)
+        f.BorderSizePixel = 0
+        f.BackgroundColor3 = SMOKE_COLORS[(i % #SMOKE_COLORS) + 1]
+        f.BackgroundTransparency = 1
+        f.Active = false
+        f.Parent = smoke
+        local c = Instance.new("UICorner")
+        c.CornerRadius = UDim.new(1, 0)
+        c.Parent = f
+        puffs[i] = { f = f }
+    end
+    local function ResetPuff(pf, now, stagger)
+        pf.life = 3.5 + math.random() * 3
+        pf.born = stagger and (now - math.random() * pf.life) or now
+        pf.x0 = math.random()
+        pf.drift = 0.03 + math.random() * 0.06
+        pf.ph = math.random() * 6.28
+        pf.s0 = 26 + math.random() * 20
+        pf.s1 = 90 + math.random() * 70
+        pf.y0 = 1.15
+        pf.y1 = -0.1 + math.random() * 0.3
+        pf.base = 0.78 + math.random() * 0.1   -- transparencia en el punto mas visible
+    end
+    for _, pf in ipairs(puffs) do ResetPuff(pf, os.clock(), true) end
+
+    -- Placa interior y esquineros de metal
+    local plate = Instance.new("Frame")
+    plate.Position = UDim2.new(0, 4, 0, 4)
+    plate.Size = UDim2.new(1, -8, 1, -8)
+    plate.BackgroundTransparency = 1
+    plate.BorderSizePixel = 0
+    plate.Active = false
+    plate.Parent = card
+    local plateStroke = Instance.new("UIStroke")
+    plateStroke.Thickness = 1
+    plateStroke.Color = Color3.fromRGB(96, 22, 42)
+    plateStroke.Transparency = 0.45
+    plateStroke.Parent = plate
+
+    local function Bracket(ax, ay)
+        local h = Instance.new("Frame")
+        h.AnchorPoint = Vector2.new(ax, ay)
+        h.Position = UDim2.new(ax, ax == 0 and 4 or -4, ay, ay == 0 and 4 or -4)
+        h.Size = UDim2.new(0, 12, 0, 2)
+        h.BackgroundColor3 = IRON
+        h.BorderSizePixel = 0
+        h.Active = false
+        h.Parent = card
+        local v = h:Clone()
+        v.Size = UDim2.new(0, 2, 0, 12)
+        v.Parent = card
+    end
+    Bracket(0, 0) Bracket(1, 0) Bracket(0, 1) Bracket(1, 1)
+
+    -- Logo: emblema de sombra violeta neon (columna izquierda de la cabecera)
+    local logoDiv = Instance.new("Frame")
+    logoDiv.Position = UDim2.new(0, CX - 8, 0, 12)
+    logoDiv.Size = UDim2.new(0, 1, 0, COLLAPSED_H - 24)
+    logoDiv.BackgroundColor3 = Color3.fromRGB(110, 24, 46)
+    logoDiv.BackgroundTransparency = 0.3
+    logoDiv.BorderSizePixel = 0
+    logoDiv.Active = false
+    logoDiv.Parent = card
+
+    local logoPos = UDim2.new(0, 10, 0, math.floor((COLLAPSED_H - 64) / 2))
+    local logo = Instance.new("ImageLabel")
+    logo.Position = logoPos
+    logo.Size = UDim2.new(0, 64, 0, 64)
+    logo.BackgroundTransparency = 1
+    logo.BorderSizePixel = 0
+    logo.Image = "rbxassetid://110941812634081"
+    logo.ScaleType = Enum.ScaleType.Fit
+    logo.ZIndex = 2
+    logo.Parent = card
+
+    -- Si el logo no carga en 8 s (por ejemplo si ese ID es un Decal y no la imagen), se muestra una "S"
+    local logoFallback = Instance.new("TextLabel")
+    logoFallback.Position = logoPos
+    logoFallback.Size = UDim2.new(0, 64, 0, 64)
+    logoFallback.BackgroundTransparency = 1
+    logoFallback.Font = Enum.Font.GothamBlack
+    logoFallback.TextSize = 44
+    logoFallback.TextColor3 = Color3.fromRGB(150, 80, 255)
+    logoFallback.Text = "S"
+    logoFallback.Visible = false
+    logoFallback.Parent = card
+    task.spawn(function()
+        local t0 = tick()
+        while IsActive() and not logo.IsLoaded and tick() - t0 < 8 do task.wait(0.25) end
+        if not logo.IsLoaded then
+            logo.Visible = false
+            logoFallback.Visible = true
+        end
+    end)
 
     local function newLabel(size, pos, font, textSize, color, align, text)
         local l = Instance.new("TextLabel")
@@ -471,82 +592,131 @@ task.spawn(function()
         return l
     end
 
-    -- Fila 1: titulo (izq), dinero (der), flecha
-    local titleLabel = newLabel(UDim2.new(1, -300, 0, 26), UDim2.new(0, 16, 0, 8), Enum.Font.GothamBlack, 19,
-        Color3.fromRGB(240, 232, 255), Enum.TextXAlignment.Left, "SEA 1  •  Lv. 1 / " .. MAX_LEVEL .. " (0.0%)")
+    -- Fila 1: titulo (izq), dinero/frags (der), flecha
+    local titleLabel = newLabel(UDim2.new(1, -(CX + 238), 0, 24), UDim2.new(0, CX, 0, 6), Enum.Font.GothamBlack, 16,
+        Color3.fromRGB(226, 216, 236), Enum.TextXAlignment.Left, "SEA 1  •  LV 1/" .. MAX_LEVEL)
     local titleGlow = Instance.new("UIStroke")
-    titleGlow.Color = Color3.fromRGB(130, 50, 255)
-    titleGlow.Thickness = 1.2
-    titleGlow.Transparency = 0.45
+    titleGlow.Color = Color3.fromRGB(150, 24, 54)
+    titleGlow.Thickness = 1
+    titleGlow.Transparency = 0.5
     titleGlow.Parent = titleLabel
-    local metaLabel = newLabel(UDim2.new(0, 250, 0, 26), UDim2.new(1, -302, 0, 8), Enum.Font.GothamSemibold, 16,
-        Color3.fromRGB(196, 150, 255), Enum.TextXAlignment.Right, "$0  |  0 Frags")
-    local arrowLabel = newLabel(UDim2.new(0, 26, 0, 26), UDim2.new(1, -38, 0, 8), Enum.Font.GothamBold, 17,
-        Color3.fromRGB(255, 255, 255), Enum.TextXAlignment.Center, "▼")
+    local metaLabel = newLabel(UDim2.new(0, 196, 0, 24), UDim2.new(1, -232, 0, 6), Enum.Font.GothamSemibold, 13,
+        Color3.fromRGB(170, 140, 205), Enum.TextXAlignment.Right, "$0  |  0 Frags")
+    local arrowLabel = newLabel(UDim2.new(0, 22, 0, 24), UDim2.new(1, -30, 0, 6), Enum.Font.GothamBold, 14,
+        Color3.fromRGB(190, 180, 205), Enum.TextXAlignment.Center, "▼")
 
-    -- Fila 2: barra de progreso
+    -- Fila 2: barra de progreso segmentada
     local barBg = Instance.new("Frame")
-    barBg.Size = UDim2.new(1, -32, 0, 18)
-    barBg.Position = UDim2.new(0, 16, 0, 40)
-    barBg.BackgroundColor3 = Color3.fromRGB(20, 14, 36)
+    barBg.Size = UDim2.new(1, -(CX + 14), 0, 14)
+    barBg.Position = UDim2.new(0, CX, 0, 34)
+    barBg.BackgroundColor3 = Color3.fromRGB(10, 8, 14)
     barBg.BorderSizePixel = 0
     barBg.ClipsDescendants = true
     barBg.Parent = card
-
     local barCorner = Instance.new("UICorner")
-    barCorner.CornerRadius = UDim.new(1, 0)
+    barCorner.CornerRadius = UDim.new(0, 2)
     barCorner.Parent = barBg
+    local barStroke = Instance.new("UIStroke")
+    barStroke.Thickness = 1
+    barStroke.Color = Color3.fromRGB(70, 20, 38)
+    barStroke.Parent = barBg
 
     local barFill = Instance.new("Frame")
     barFill.Size = UDim2.new(0.02, 0, 1, 0)
     barFill.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
     barFill.BorderSizePixel = 0
     barFill.Parent = barBg
-
     local fillCorner = Instance.new("UICorner")
-    fillCorner.CornerRadius = UDim.new(1, 0)
+    fillCorner.CornerRadius = UDim.new(0, 2)
     fillCorner.Parent = barFill
-
     local fillGrad = Instance.new("UIGradient")
     fillGrad.Color = ColorSequence.new({
-        ColorSequenceKeypoint.new(0.0, Color3.fromRGB(70, 20, 170)),
-        ColorSequenceKeypoint.new(0.35, Color3.fromRGB(140, 70, 255)),
-        ColorSequenceKeypoint.new(0.7, Color3.fromRGB(225, 70, 210)),
-        ColorSequenceKeypoint.new(1.0, Color3.fromRGB(255, 80, 130))
+        ColorSequenceKeypoint.new(0.0, Color3.fromRGB(70, 12, 30)),
+        ColorSequenceKeypoint.new(0.4, Color3.fromRGB(160, 26, 58)),
+        ColorSequenceKeypoint.new(0.75, Color3.fromRGB(118, 44, 170)),
+        ColorSequenceKeypoint.new(1.0, Color3.fromRGB(190, 70, 120))
     })
     fillGrad.Parent = barFill
+    for i = 1, 19 do
+        local sgm = Instance.new("Frame")
+        sgm.Size = UDim2.new(0, 2, 1, 0)
+        sgm.Position = UDim2.new(i / 20, -1, 0, 0)
+        sgm.BackgroundColor3 = Color3.fromRGB(4, 3, 7)
+        sgm.BorderSizePixel = 0
+        sgm.ZIndex = 3
+        sgm.Parent = barBg
+    end
 
-    -- Fila 3: estado actual (izq) y habilidades activas (der)
-    local statusLabel = newLabel(UDim2.new(1, -32, 0, 22), UDim2.new(0, 16, 0, 64), Enum.Font.Gotham, 15,
-        Color3.fromRGB(214, 204, 238), Enum.TextXAlignment.Left, CurrentStatusText)
-    local badgesLabel = newLabel(UDim2.new(1, -240, 0, 28), UDim2.new(0, 224, 0, 92), Enum.Font.GothamBold, 14,
-        Color3.fromRGB(255, 96, 136), Enum.TextXAlignment.Right, "")
+    -- Fila 3: estado actual
+    local statusLabel = newLabel(UDim2.new(1, -(CX + 14), 0, 20), UDim2.new(0, CX, 0, 53), Enum.Font.Gotham, 13,
+        Color3.fromRGB(198, 190, 214), Enum.TextXAlignment.Left, CurrentStatusText)
 
-    -- Boton: activar / desactivar las raids (Flame Raid + Dragon)
+    -- Fila 4: boton de raids (roto) + habilidades activas
     local raidBtn = Instance.new("TextButton")
-    raidBtn.Size = UDim2.new(0, 200, 0, 28)
-    raidBtn.Position = UDim2.new(0, 16, 0, 92)
-    raidBtn.Font = Enum.Font.GothamBold
-    raidBtn.TextSize = 14
-    raidBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-    raidBtn.AutoButtonColor = true
+    raidBtn.Size = UDim2.new(0, 176, 0, 24)
+    raidBtn.Position = UDim2.new(0, CX, 0, 77)
+    raidBtn.Font = Enum.Font.GothamBlack
+    raidBtn.TextSize = 12
+    raidBtn.AutoButtonColor = false
+    raidBtn.ClipsDescendants = true
+    raidBtn.BorderSizePixel = 0
     raidBtn.ZIndex = 10
     raidBtn.Parent = card
     local raidCorner = Instance.new("UICorner")
-    raidCorner.CornerRadius = UDim.new(0, 10)
+    raidCorner.CornerRadius = UDim.new(0, 2)
     raidCorner.Parent = raidBtn
-    local raidStroke = Instance.new("UIStroke")
-    raidStroke.Thickness = 1.5
-    raidStroke.Color = Color3.fromRGB(190, 140, 255)
-    raidStroke.Transparency = 0.25
-    raidStroke.Parent = raidBtn
+
+    -- Esquinas rotas: cuadrados girados 45 grados del color del fondo que muerden dos esquinas
+    local function Chip(xs, ys)
+        local c = Instance.new("Frame")
+        c.AnchorPoint = Vector2.new(0.5, 0.5)
+        c.Position = UDim2.new(xs, 0, ys, 0)
+        c.Size = UDim2.new(0, 13, 0, 13)
+        c.Rotation = 45
+        c.BackgroundColor3 = Color3.fromRGB(4, 3, 7)
+        c.BorderSizePixel = 0
+        c.Active = false
+        c.ZIndex = 12
+        c.Parent = raidBtn
+    end
+    Chip(1, 0)
+    Chip(0, 1)
+
+    -- Grietas: hueco negro + brillo que parpadea (el brillo cambia de color segun el estado)
+    local crackGlow = {}
+    local function Seg(x1, y1, x2, y2, thick, color, z, transp)
+        local dx, dy = x2 - x1, y2 - y1
+        local f = Instance.new("Frame")
+        f.AnchorPoint = Vector2.new(0.5, 0.5)
+        f.Position = UDim2.new(0, (x1 + x2) / 2, 0, (y1 + y2) / 2)
+        f.Size = UDim2.new(0, math.sqrt(dx * dx + dy * dy) + 1, 0, thick)
+        f.Rotation = math.deg(math.atan2(dy, dx))
+        f.BackgroundColor3 = color
+        f.BackgroundTransparency = transp or 0
+        f.BorderSizePixel = 0
+        f.Active = false
+        f.ZIndex = z
+        f.Parent = raidBtn
+        return f
+    end
+    local function Crack(pts)
+        for i = 1, #pts - 1 do
+            local a, b = pts[i], pts[i + 1]
+            Seg(a[1], a[2], b[1], b[2], 3, Color3.fromRGB(2, 1, 4), 13)
+            table.insert(crackGlow, Seg(a[1] + 1, a[2], b[1] + 1, b[2], 1, Color3.fromRGB(170, 90, 255), 14, 0.4))
+        end
+    end
+    Crack({ { 96, -1 }, { 103, 6 }, { 97, 12 }, { 105, 18 }, { 99, 25 } })
+    Crack({ { 150, 25 }, { 146, 18 }, { 152, 13 }, { 147, 8 } })
+    Crack({ { 36, -1 }, { 40, 5 }, { 35, 9 } })
 
     local function RefreshRaidBtn()
         local on = not CFG.SKIP_FRAGMENTS
         raidBtn.Text = on and "RAIDS: ACTIVADAS" or "RAIDS: APAGADAS"
-        raidBtn.BackgroundColor3 = on and Color3.fromRGB(98, 48, 210) or Color3.fromRGB(64, 16, 32)
-        raidStroke.Color = on and Color3.fromRGB(190, 140, 255) or Color3.fromRGB(255, 70, 110)
-        raidStroke.Transparency = 0.25
+        raidBtn.BackgroundColor3 = on and Color3.fromRGB(32, 14, 52) or Color3.fromRGB(46, 10, 16)
+        raidBtn.TextColor3 = on and Color3.fromRGB(212, 188, 255) or Color3.fromRGB(240, 140, 156)
+        local glow = on and Color3.fromRGB(170, 90, 255) or Color3.fromRGB(255, 48, 84)
+        for _, g in ipairs(crackGlow) do g.BackgroundColor3 = glow end
     end
     RefreshRaidBtn()
     raidBtn.Activated:Connect(function()
@@ -559,14 +729,24 @@ task.spawn(function()
             or "Raids ACTIVADAS: Flame Raid hasta 1500 frags y Dragon")
     end)
 
-    -- Panel expandido (lista con scroll)
+    local badgesLabel = newLabel(UDim2.new(1, -(CX + 196), 0, 24), UDim2.new(0, CX + 182, 0, 77), Enum.Font.GothamBold, 12,
+        Color3.fromRGB(226, 62, 96), Enum.TextXAlignment.Right, "")
+
+    -- Panel expandido (lista con scroll) y separador
+    local sep = Instance.new("Frame")
+    sep.Position = UDim2.new(0, 14, 0, COLLAPSED_H)
+    sep.Size = UDim2.new(1, -28, 0, 1)
+    sep.BackgroundColor3 = Color3.fromRGB(110, 24, 46)
+    sep.BorderSizePixel = 0
+    sep.Parent = card
+
     local scroll = Instance.new("ScrollingFrame")
-    scroll.Position = UDim2.new(0, 12, 0, COLLAPSED_H + 8)
-    scroll.Size = UDim2.new(1, -24, 0, PANEL_H - 16)
+    scroll.Position = UDim2.new(0, 14, 0, COLLAPSED_H + 7)
+    scroll.Size = UDim2.new(1, -28, 0, PANEL_H - 16)
     scroll.BackgroundTransparency = 1
     scroll.BorderSizePixel = 0
-    scroll.ScrollBarThickness = 6
-    scroll.ScrollBarImageColor3 = Color3.fromRGB(150, 70, 255)
+    scroll.ScrollBarThickness = 5
+    scroll.ScrollBarImageColor3 = Color3.fromRGB(140, 30, 60)
     scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
     scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
     scroll.ScrollingDirection = Enum.ScrollingDirection.Y
@@ -577,13 +757,13 @@ task.spawn(function()
     bodyLabel.AutomaticSize = Enum.AutomaticSize.Y
     bodyLabel.BackgroundTransparency = 1
     bodyLabel.Font = Enum.Font.Gotham
-    bodyLabel.TextSize = 15
+    bodyLabel.TextSize = 13
     bodyLabel.LineHeight = 1.15
     bodyLabel.RichText = true
     bodyLabel.TextWrapped = true
     bodyLabel.TextXAlignment = Enum.TextXAlignment.Left
     bodyLabel.TextYAlignment = Enum.TextYAlignment.Top
-    bodyLabel.TextColor3 = Color3.fromRGB(226, 216, 246)
+    bodyLabel.TextColor3 = Color3.fromRGB(214, 206, 228)
     bodyLabel.Text = ""
     bodyLabel.Parent = scroll
 
@@ -607,14 +787,30 @@ task.spawn(function()
         }):Play()
     end)
 
-    -- Animacion de colorines del borde y barra
+    -- Animaciones: borde, barra, brillo del titulo, grietas y humo
     task.spawn(function()
         local rot = 0
         while sg.Parent and IsActive() do
-            rot = (rot + 2) % 360
+            local now = os.clock()
+            rot = (rot + 1.5) % 360
             strokeGrad.Rotation = rot
-            fillGrad.Offset = Vector2.new(math.sin(os.clock() * 1.5) * 0.25, 0)
-            titleGlow.Transparency = 0.5 + math.sin(os.clock() * 2) * 0.25
+            fillGrad.Offset = Vector2.new(math.sin(now * 1.2) * 0.25, 0)
+            titleGlow.Transparency = 0.55 + math.sin(now * 2) * 0.2
+            logo.ImageTransparency = 0.03 + 0.14 * (0.5 + 0.5 * math.sin(now * 1.8))
+            for i, g in ipairs(crackGlow) do
+                g.BackgroundTransparency = 0.3 + 0.4 * (0.5 + 0.5 * math.sin(now * 2.6 + i * 1.7))
+            end
+            for _, pf in ipairs(puffs) do
+                local t = (now - pf.born) / pf.life
+                if t >= 1 then
+                    ResetPuff(pf, now, false)
+                    t = 0
+                end
+                local s = pf.s0 + (pf.s1 - pf.s0) * t
+                pf.f.Size = UDim2.fromOffset(s, s)
+                pf.f.Position = UDim2.new(pf.x0 + math.sin(now * 0.7 + pf.ph) * pf.drift, 0, pf.y0 + (pf.y1 - pf.y0) * t, 0)
+                pf.f.BackgroundTransparency = 1 - (1 - pf.base) * math.sin(t * math.pi)
+            end
             task.wait(0.03)
         end
     end)
@@ -633,7 +829,7 @@ task.spawn(function()
                 local pct = math.clamp(lv / MAX_LEVEL, 0.01, 1)
                 local seaName = Third_Sea and "SEA 3" or (Second_Sea and "SEA 2" or "SEA 1")
 
-                titleLabel.Text = string.format("%s  •  Lv. %d / %d (%.1f%%)", seaName, lv, MAX_LEVEL, lv / MAX_LEVEL * 100)
+                titleLabel.Text = string.format("%s  •  LV %d/%d  •  %.1f%%", seaName, lv, MAX_LEVEL, lv / MAX_LEVEL * 100)
                 metaLabel.Text = string.format("$%s  |  %s Frags", fmt(beli), fmt(frags))
                 TweenService:Create(barFill, TweenInfo.new(0.35, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
                     Size = UDim2.new(pct, 0, 1, 0)
@@ -749,16 +945,40 @@ LocalPlayer.Idled:Connect(function()
     end)
 end)
 
+local noclipParts, noclipChar, noclipT = {}, nil, 0
 RunService.Stepped:Connect(function()
     pcall(function()
         local char = LocalPlayer.Character
         if not char then return end
-        for _, v in ipairs(char:GetDescendants()) do
-            if v:IsA("BasePart") then
-                v.CanCollide = false
+        if char ~= noclipChar or tick() - noclipT > 1 then
+            noclipChar, noclipT = char, tick()
+            noclipParts = {}
+            for _, v in ipairs(char:GetDescendants()) do
+                if v:IsA("BasePart") then noclipParts[#noclipParts + 1] = v end
             end
         end
+        for i = 1, #noclipParts do
+            local v = noclipParts[i]
+            if v.CanCollide then v.CanCollide = false end
+        end
     end)
+end)
+
+-- Camara estable: los mobs pegados al personaje ya no la acercan (Invisicam los vuelve transparentes)
+-- y si algo la deja en Scriptable o apuntando a otro lado, se corrige sola.
+task.spawn(function()
+    while IsActive() and task.wait(0.5) do
+        pcall(function()
+            if LocalPlayer.DevCameraOcclusionMode ~= Enum.DevCameraOcclusionMode.Invisicam then
+                LocalPlayer.DevCameraOcclusionMode = Enum.DevCameraOcclusionMode.Invisicam
+            end
+            local cam = Workspace.CurrentCamera
+            local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+            if not cam or not hum or hum.Health <= 0 then return end
+            if cam.CameraType ~= Enum.CameraType.Custom then cam.CameraType = Enum.CameraType.Custom end
+            if cam.CameraSubject ~= hum then cam.CameraSubject = hum end
+        end)
+    end
 end)
 
 local ActiveTween = nil
@@ -935,6 +1155,20 @@ local function Milestone(tag)
     end)
 end
 
+-- Al reaparecer: cortar cualquier vuelo viejo, releer la mision de inmediato y soltar bloqueos de raid
+LocalPlayer.CharacterAdded:Connect(function()
+    pcall(function()
+        if ActiveTween then
+            ActiveTween:Cancel()
+            ActiveTween = nil
+        end
+        getgenv().QuestCacheT = 0
+        getgenv().RaidBusyUntil = 0
+        getgenv().RaidStartWaitUntil = 0
+        SetStatus("Reaparecio: volviendo al farm...")
+    end)
+end)
+
 local function TweenTo(targetCFrame)
     local char = LocalPlayer.Character
     local hrp = char and char:FindFirstChild("HumanoidRootPart")
@@ -954,7 +1188,7 @@ local function TweenTo(targetCFrame)
         bv.Velocity = Vector3.new(0, 0, 0)
         bv.Parent = hrp
     end
-    local speed = math.clamp(TweenSpeed, TweenSpeedMin, TweenSpeedMax)
+    local speed = (dist <= CFG.ISLAND_RANGE) and CFG.SPEED_ISLAND or CFG.SPEED_BETWEEN
     local est = dist / speed
     local info = TweenInfo.new(est, Enum.EasingStyle.Linear, Enum.EasingDirection.Out)
     local fromPos = hrp.Position
@@ -962,7 +1196,26 @@ local function TweenTo(targetCFrame)
     local tw = TweenService:Create(hrp, info, { CFrame = targetCFrame })
     ActiveTween = tw
     tw:Play()
-    local state = tw.Completed:Wait()
+    -- Esperar el final del vuelo, pero cortarlo al instante si el personaje muere o reaparece
+    -- (antes se quedaba esperando el trayecto completo aunque ya estuviera muerto)
+    local state = Enum.PlaybackState.Completed
+    local finished = false
+    local conn = tw.Completed:Connect(function(s)
+        state = s
+        finished = true
+    end)
+    local deadline = t0 + est + 2
+    while not finished do
+        task.wait()
+        local cur = LocalPlayer.Character
+        local curHum = cur and cur:FindFirstChildOfClass("Humanoid")
+        if cur ~= char or not curHum or curHum.Health <= 0 or not hrp.Parent or tick() > deadline then
+            pcall(function() tw:Cancel() end)
+            state = Enum.PlaybackState.Cancelled
+            break
+        end
+    end
+    conn:Disconnect()
     if dist >= TP_LOG_MIN then
         local real = tick() - t0
         local key = tostring(NameQuest or "?") .. " / " .. tostring(Ms or "?")
@@ -971,7 +1224,7 @@ local function TweenTo(targetCFrame)
             V3(fromPos), V3(targetCFrame.Position), tostring(LocalPlayer.Data.Level.Value)))
         if state == Enum.PlaybackState.Completed then TPStat(key, dist, real) end
     end
-    if hrp:FindFirstChild("BodyClip") then
+    if hrp.Parent and hrp:FindFirstChild("BodyClip") then
         hrp.BodyClip:Destroy()
     end
 end
@@ -3119,58 +3372,79 @@ local function FarmCurrentQuest()
 
     SetStatus("Farmeando " .. tostring(Ms) .. " (" .. tostring(NameQuest) .. ")")
 
-    local found = nil
-    local bestScore = math.huge
-    local myHrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-    for _, mob in ipairs(Workspace.Enemies:GetChildren()) do
-        if IsTargetMobName(mob.Name, Ms) and mob:FindFirstChild("Humanoid") and mob.Humanoid.Health > 0
-           and mob:FindFirstChild("HumanoidRootPart") then
-            local d = myHrp and (mob.HumanoidRootPart.Position - myHrp.Position).Magnitude or 0
-            -- Priorizar el mas cercano; a distancia similar, rematar al que tenga menos vida
-            local hpRatio = mob.Humanoid.Health / math.max(mob.Humanoid.MaxHealth, 1)
-            local score = d + hpRatio * 20
-            if score < bestScore then
-                bestScore = score
-                found = mob
+    local function PickQuestMob()
+        local best, bestScore = nil, math.huge
+        local myHrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+        for _, mob in ipairs(Workspace.Enemies:GetChildren()) do
+            local h = mob:FindFirstChild("Humanoid")
+            local r = mob:FindFirstChild("HumanoidRootPart")
+            if h and r and h.Health > 0 and IsTargetMobName(mob.Name, Ms) then
+                local d = myHrp and (r.Position - myHrp.Position).Magnitude or 0
+                -- Priorizar el mas cercano; a distancia similar, rematar al que tenga menos vida
+                local score = d + (h.Health / math.max(h.MaxHealth, 1)) * 20
+                if score < bestScore then
+                    bestScore, best = score, mob
+                end
             end
         end
+        return best
     end
 
+    local found = PickQuestMob()
     if found then
         SetStatus("Atacando " .. tostring(found.Name))
         KillTargetMob(found, NameMon)
-    else
-        local spawnCF = CFrameMon
-        local spawnsFolder = Workspace:FindFirstChild("_WorldOrigin") and Workspace._WorldOrigin:FindFirstChild("EnemySpawns")
-        if spawnsFolder then
-            for _, sp in ipairs(spawnsFolder:GetChildren()) do
-                if IsTargetMobName(sp.Name, Ms) and sp:IsA("BasePart") then
-                    spawnCF = sp.CFrame
-                    break
-                end
+        return
+    end
+
+    -- Sin mobs vivos: esperar el respawn en el CENTRO de sus spawns, a la altura de farmeo (PosY),
+    -- asi el primero que aparece ya queda a rango de golpe y no hay que bajar a atacarlo.
+    local center, n = Vector3.zero, 0
+    local spawnsFolder = Workspace:FindFirstChild("_WorldOrigin") and Workspace._WorldOrigin:FindFirstChild("EnemySpawns")
+    if spawnsFolder then
+        for _, sp in ipairs(spawnsFolder:GetChildren()) do
+            if sp:IsA("BasePart") and IsTargetMobName(sp.Name, Ms)
+               and (sp.Position - CFrameMon.Position).Magnitude <= 600 then
+                center += sp.Position
+                n += 1
             end
         end
-        SetStatus("Esperando spawn de " .. tostring(Ms) .. "...")
-        -- Flotar quieto arriba de la zona hasta que reaparezca el mob
-        local waitCF = CFrame.new(spawnCF.Position + Vector3.new(0, 60, 0))
-        local char = LocalPlayer.Character
-        local hrp = char and char:FindFirstChild("HumanoidRootPart")
-        if hrp then
-            if (hrp.Position - waitCF.Position).Magnitude > 10 then
-                TweenTo(waitCF)
-            end
-            hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-            if hrp then
-                local bv = hrp:FindFirstChild("BodyClip")
-                if not bv then
-                    bv = Instance.new("BodyVelocity")
-                    bv.Name = "BodyClip"
-                    bv.MaxForce = Vector3.new(1e9, 1e9, 1e9)
-                    bv.Parent = hrp
-                end
-                bv.Velocity = Vector3.new(0, 0, 0)
-                hrp.AssemblyLinearVelocity = Vector3.zero
-            end
+    end
+    local spawnPos = (n > 0) and (center / n) or CFrameMon.Position
+    SetStatus("Esperando spawn de " .. tostring(Ms) .. "...")
+    local waitCF = CFrame.new(spawnPos + Vector3.new(0, math.clamp(PosY, 5, 25), 0))
+    local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+    if not hrp then return end
+    if (hrp.Position - waitCF.Position).Magnitude > 10 then
+        TweenTo(waitCF)
+    end
+    hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+    if not hrp then return end
+    local bv = hrp:FindFirstChild("BodyClip")
+    if not bv then
+        bv = Instance.new("BodyVelocity")
+        bv.Name = "BodyClip"
+        bv.MaxForce = Vector3.new(1e9, 1e9, 1e9)
+        bv.Parent = hrp
+    end
+    bv.Velocity = Vector3.zero
+    hrp.AssemblyLinearVelocity = Vector3.zero
+
+    -- Espera activa (cada frame, sin pasar por el bucle principal). Cada 2 s se devuelve el control
+    -- para que frutas, compras y cambios de nivel/mision se atiendan igual que antes.
+    local untilT, nextCheck = tick() + 2, 0
+    while IsActive() and tick() < untilT do
+        task.wait()
+        local m = PickQuestMob()
+        if m then
+            SetStatus("Atacando " .. tostring(m.Name))
+            KillTargetMob(m, NameMon)
+            return
+        end
+        if tick() >= nextCheck then
+            nextCheck = tick() + 0.5
+            local canBuy = (not First_Sea or CoreAbilitiesUnlocked()) and NextBuyCandidate() ~= nil
+            if (FruitAvailable() or canBuy) and tick() >= (getgenv().RaidBusyUntil or 0) then return end
         end
     end
 end
@@ -3262,6 +3536,12 @@ task.spawn(function()
     while IsActive() and task.wait(0.1) do
         local ok, err = pcall(function()
             DetectSea()
+            local ch = LocalPlayer.Character
+            local hm = ch and ch:FindFirstChildOfClass("Humanoid")
+            if not hm or not ch:FindFirstChild("HumanoidRootPart") or hm.Health <= 0 then
+                SetStatus("Reapareciendo...")
+                return
+            end
             -- 1. Recolectar frutas spawneadas o tiradas SIEMPRE activo
             if tick() >= (getgenv().RaidBusyUntil or 0) and CollectSpawnedFruit() then return end
 
