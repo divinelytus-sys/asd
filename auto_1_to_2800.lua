@@ -2187,6 +2187,7 @@ end
 -- Rompe las nubes que tapan la subida: va a cada punto y golpea las que sigan puestas
 function BreakClouds()
     local done = {}
+    local allBroken = true
     for _, spot in ipairs(CLOUD_SPOTS) do
         if not IsActive() then break end
         for _, cloud in ipairs(GetCloudsNear(spot, done)) do
@@ -2208,10 +2209,28 @@ function BreakClouds()
                     ClickCloud(cloud, i, i > 1) -- primero remoto, luego clic real
                     task.wait(0.4)
                 end
+                -- Si tras los 6 intentos la nube sigue ahi, se anota el fallo
+                if IsActive() and not CloudBroken(cloud, snap) then
+                    allBroken = false
+                end
             end
         end
     end
     RestoreCamera()
+    return allBroken
+end
+
+local function IsInUpperSky()
+    local h = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+    return h ~= nil and h.Position.Y >= SKY_HIGH_MIN_Y
+end
+
+-- Respaldo: si no se pudieron romper las nubes (o el portal fallo), vuela directo a la zona alta
+local function FlyDirectToUpperSky()
+    SetStatus("Cielo: no se pudo por las nubes, volando directo a la zona alta...")
+    TPLog("SKY | respaldo: vuelo directo a Upper Skylands")
+    pcall(function() TweenTo(CFrame.new(SKY_HIGH)) end)
+    return IsInUpperSky()
 end
 
 -- ¿Estamos en la zona del cielo normal (donde estan las nubes)?
@@ -2225,11 +2244,6 @@ end
 
 local GetMeleeStyle
 
-local function IsInUpperSky()
-    local h = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-    return h ~= nil and h.Position.Y >= SKY_HIGH_MIN_Y
-end
-
 local function GoUpperSkyInner()
     if IsInUpperSky() then
         TPLog("SKY | ya estabamos arriba en Upper Skylands")
@@ -2239,9 +2253,15 @@ local function GoUpperSkyInner()
     SetStatus("Volando a la entrada del portal del cielo...")
     local t0 = tick()
     while IsActive() and tick() - t0 < 60 do
-        BreakClouds()
+        local clouds_ok = BreakClouds()
         if SkyPortal(SKY_HIGH, "subir a Upper Skylands", CLOUD_SPOTS[1]) then
             SetStatus("Ya subimos a Upper Skylands!")
+            return true
+        end
+        -- No se consiguio (nubes sin romper o portal fallido): volar directo a la zona
+        TPLog("SKY | portal fallo | nubes rotas=" .. tostring(clouds_ok) .. " -> vuelo directo")
+        if FlyDirectToUpperSky() then
+            SetStatus("Ya subimos a Upper Skylands (vuelo directo)!")
             return true
         end
         task.wait(1)
