@@ -4123,32 +4123,43 @@ task.spawn(function()
             return game.JobId ~= myJob
         end
 
-        -- 1) Navegador de servidores del juego (siempre un servidor DISTINTO al actual)
+        -- 1) Navegador de servidores del juego (metodo de Quantum: paginas en paralelo)
+        --    Mejora: junta los resultados y se va al servidor MAS VACIO, no al primero con Count < 12.
         local sb = game:GetService("ReplicatedStorage"):FindFirstChild("__ServerBrowser")
         if sb then
-            local cands, logged = {}, false
-            for page = 1, 6 do
-                local ok, list = pcall(function() return sb:InvokeServer(page) end)
-                if not (ok and type(list) == "table") then break end
-                for k, info in pairs(list) do
-                    if not logged then
-                        logged = true
-                        local keys = {}
-                        if type(info) == "table" then for kk in pairs(info) do keys[#keys + 1] = tostring(kk) end end
-                        TPLog("HOP | ejemplo de entrada: clave=" .. tostring(k) .. " campos=" .. table.concat(keys, ","))
+            local cands, pending = {}, 0
+            for page = 1, 100 do
+                pending += 1
+                task.spawn(function()
+                    local ok, list = pcall(function() return sb:InvokeServer(page) end)
+                    if ok and type(list) == "table" then
+                        for k, info in pairs(list) do
+                            local id = EntryId(k, info)
+                            local cnt = type(info) == "table" and tonumber(info.Count)
+                            if id and id ~= myJob and not tried[id] and cnt and cnt < 12 then
+                                cands[#cands + 1] = { id = id, n = cnt, r = math.random() }
+                            end
+                        end
                     end
-                    local id = EntryId(k, info)
-                    if id and id ~= myJob and type(info) == "table" and (info.Count or 99) < 10 then
-                        cands[#cands + 1] = id
-                    end
-                end
+                    pending -= 1
+                end)
             end
-            Shuffle(cands)
-            for _, id in ipairs(cands) do
+            local t0 = tick()
+            while pending > 0 and tick() - t0 < 8 do
+                if #cands >= 25 and tick() - t0 > 2 then break end   -- ya hay de sobra
+                task.wait(0.1)
+            end
+            table.sort(cands, function(x, y)
+                if x.n ~= y.n then return x.n < y.n end   -- menos jugadores primero
+                return x.r < y.r                           -- empate: al azar
+            end)
+            TPLog("HOP | navegador: " .. #cands .. " candidatos | mas vacio=" .. (cands[1] and cands[1].n or "-") .. " jugadores")
+            for i = 1, math.min(#cands, 10) do
                 if not IsActive() or not MustLeave() then return end
-                if Go(id, "navegador") then return end
+                TPLog("HOP | probando servidor con " .. cands[i].n .. " jugadores")
+                if Go(cands[i].id, "navegador") then return end
             end
-            TPLog("HOP | navegador: " .. #cands .. " candidatos, ninguno funciono")
+            TPLog("HOP | navegador: ningun candidato funciono")
         else
             TPLog("HOP | no existe __ServerBrowser")
         end
