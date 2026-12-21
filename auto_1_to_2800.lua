@@ -66,7 +66,8 @@ local CFG = {
     SKIP_FRAGMENTS = true,
 
     -- Codigos 2x EXP: un solo pool para todos los Seas (ya no se parte por mitades)
-    EXP_SEA1_CODES = 0,    -- cuantos codigos gastar ya en Sea 1 (0 = guardarlos para Sea 2)
+    EXP_SEA1_CODES = 3,    -- cuantos codigos gastar en Sea 1 (0 = guardarlos para Sea 2)
+    EXP_SEA1_LEVEL = 450,  -- desde que nivel gastarlos en Sea 1
     EXP_SEA3_RESERVE = 0,  -- cuantos codigos dejar para Sea 3 (0 = gastar todo en Sea 2 primero)
     EXP_CODE_MINUTES = 15, -- duracion que se asume por codigo si el juego no deja ver el 2x
     EXP_REDEEM_ALL_AT_ONCE = false, -- true = canjea todos seguidos (solo si en tu juego el tiempo se ACUMULA)
@@ -1092,7 +1093,9 @@ task.spawn(function()
             local total, usedCount = #EXP_CODES, 0
             for _ in pairs(ExpUsed) do usedCount += 1 end
             local allowed
-            if First_Sea then allowed = CFG.EXP_SEA1_CODES
+            if First_Sea then
+                local lv = LocalPlayer.Data.Level.Value
+                allowed = (lv >= CFG.EXP_SEA1_LEVEL) and CFG.EXP_SEA1_CODES or 0
             elseif Second_Sea then allowed = total - CFG.EXP_SEA3_RESERVE
             else allowed = total end
             if usedCount >= allowed then return end
