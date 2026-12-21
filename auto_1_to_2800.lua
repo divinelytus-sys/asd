@@ -129,7 +129,7 @@ end)
 -- 0.1 GRAFICOS AL MINIMO (sin texturas, materiales planos, sin particulas/sombras/ropa)
 --====================================================================
 local LOW_GFX    = true    -- false = desactiva todo este bloque
-local DISABLE_3D = true   -- true = NO dibuja el mundo 3D (pantalla negra, maximo FPS; el panel sigue visible)
+local DISABLE_3D = false   -- true = NO dibuja el mundo 3D (pantalla negra, maximo FPS; el panel sigue visible)
 
 local KILL_CLASSES = { Decal = true, Texture = true, SurfaceAppearance = true,
     Shirt = true, Pants = true, ShirtGraphic = true, Accessory = true }
@@ -1624,11 +1624,17 @@ end
 --====================================================================
 -- 4. STATS, HAKI, MOVILIDAD Y AUTO GIRAR / ALMACENAR FRUTAS (QUANTUM)
 --====================================================================
+local LastPointLevel = nil
 task.spawn(function()
-    while IsActive() and task.wait(0.3) do
+    while IsActive() and task.wait(1) do
         pcall(function()
             local data = LocalPlayer:FindFirstChild("Data")
-            if not data or not data.Points then return end
+            if not data or not data.Points or not data:FindFirstChild("Level") then return end
+            -- Puntos: solo al subir de nivel (y una vez al iniciar el script), nunca en bucle
+            local curLv = data.Level.Value
+            if curLv == LastPointLevel then return end
+            LastPointLevel = curLv
+            task.wait(1)   -- dejar que el servidor actualice los puntos del nivel nuevo
             local pts = data.Points.Value
             if pts <= 0 then return end
 
@@ -1663,11 +1669,16 @@ task.spawn(function()
             local lv   = LocalPlayer.Data.Level.Value
 
             -- Prioridad estricta: 1. Buso Haki ($25k) -> 2. TP rapido / Soru ($100k) -> 3. Saltar 10 veces / Geppo ($10k)
-            if not char:HasTag("Buso") then
+            -- Anti-spam: maximo un intento de compra cada 20 s, y solo si alcanza el dinero
+            local canTryHaki = tick() - (getgenv().LastHakiTry or 0) > 20
+            if canTryHaki then getgenv().LastHakiTry = tick() end
+            if not canTryHaki then
+                -- sin compras en este ciclo
+            elseif not char:HasTag("Buso") then
                 if beli >= 25000 then
                     pcall(function() CommF_:InvokeServer("BuyHaki", "Buso") end)
                 end
-            elseif not UnlockedSoru and not char:HasTag("Soru") then
+            elseif not UnlockedSoru and not char:HasTag("Soru") and beli >= 100000 then
                 local ok, res = pcall(function() return CommF_:InvokeServer("BuyHaki", "Soru") end)
                 if ok and (res == 0 or res == true or (type(res) == "string" and string.find(res:lower(), "already"))) then
                     UnlockedSoru = true
@@ -1675,7 +1686,7 @@ task.spawn(function()
                     local ok2, res2 = pcall(function() return CommF_:InvokeServer("BuyHaki", "Soru") end)
                     if ok2 and res2 ~= false then UnlockedSoru = true end
                 end
-            elseif not UnlockedGeppo and not char:HasTag("Geppo") then
+            elseif not UnlockedGeppo and not char:HasTag("Geppo") and beli >= 10000 then
                 local ok, res = pcall(function() return CommF_:InvokeServer("BuyHaki", "Geppo") end)
                 if ok and (res == 0 or res == true or (type(res) == "string" and string.find(res:lower(), "already"))) then
                     UnlockedGeppo = true
@@ -1686,12 +1697,14 @@ task.spawn(function()
             end
 
             -- Mantener Buso Haki activo (Quantum)
-            if char:HasTag("Buso") and not char:FindFirstChild("HasBuso") then
+            if char:HasTag("Buso") and not char:FindFirstChild("HasBuso") and tick() - (getgenv().LastBusoTry or 0) > 15 then
+                getgenv().LastBusoTry = tick()
                 pcall(function() CommF_:InvokeServer("Buso") end)
                 pcall(function() CommE_:FireServer("Buso", true) end)
             end
             local hasObv = char:FindFirstChild("HasObv") or char:FindFirstChild("KenHaki")
-            if hasObv and hasObv:IsA("BoolValue") and not hasObv.Value then
+            if hasObv and hasObv:IsA("BoolValue") and not hasObv.Value and tick() - (getgenv().LastKenTry or 0) > 15 then
+                getgenv().LastKenTry = tick()
                 pcall(function() CommE_:FireServer("Ken", true) end)
             end
         end)
@@ -2782,7 +2795,7 @@ end
 -- ESENCIA DE FUEGO -> UZOTH (Sea 3)
 -- Apenas haya "Fire Essence" (Tool o inventario), vuela con Uzoth y se la entrega.
 --====================================================================
-local function FindFireEssence()
+local function FindFireEssence(force)
     for _, c in ipairs({ LocalPlayer.Character, LocalPlayer.Backpack }) do
         if c then
             for _, t in ipairs(c:GetChildren()) do
@@ -2792,11 +2805,14 @@ local function FindFireEssence()
             end
         end
     end
-    -- Respaldo: inventario del juego
+    -- Respaldo: inventario del juego (anti-spam: maximo 1 consulta cada 15 s, salvo force)
+    if not force and tick() - (getgenv().EssInvT or 0) < 15 then return getgenv().EssInvVal end
+    getgenv().EssInvT, getgenv().EssInvVal = tick(), false
     local ok, inv = pcall(function() return CommF_:InvokeServer("getInventory") end)
     if ok and type(inv) == "table" then
         for _, it in pairs(inv) do
             if type(it) == "table" and tostring(it.Name) == "Fire Essence" and (tonumber(it.Count) or 1) > 0 then
+                getgenv().EssInvVal = true
                 return true
             end
         end
@@ -2875,10 +2891,10 @@ local function GiveFireEssence()
         local ok, res = pcall(function() return CommF_:InvokeServer(unpack(args)) end)
         TPLog("ESENCIA | " .. tostring(args[1]) .. " " .. tostring(args[2]) .. " ok=" .. tostring(ok) .. " res=" .. tostring(res))
         task.wait(0.5)
-        if not FindFireEssence() then break end
+        if not FindFireEssence(true) then break end
     end
 
-    if not FindFireEssence() then
+    if not FindFireEssence(true) then
         SetStatus("Fire Essence entregada a Uzoth")
         TPLog("ESENCIA | entregada")
         getgenv().EssenceNext = tick() + 5
@@ -3570,6 +3586,23 @@ local function HandleSea2ToSea3()
     end
 end
 
+-- InvokeServer con limite de tiempo: si el servidor no contesta, el script ya no se queda congelado
+local function InvokeT(timeout, ...)
+    local args = table.pack(...)
+    local done, ok, res = false, false, nil
+    task.spawn(function()
+        ok, res = pcall(function() return CommF_:InvokeServer(table.unpack(args, 1, args.n)) end)
+        done = true
+    end)
+    local t0 = tick()
+    while not done and tick() - t0 < timeout do task.wait(0.05) end
+    if not done then
+        TPLog("TIMEOUT | el servidor no contesto a " .. tostring(args[1]) .. " en " .. timeout .. " s | estado=" .. tostring(CurrentStatusText))
+        return false, "timeout"
+    end
+    return ok, res
+end
+
 local function FarmCurrentQuest()
     CheckLevel()
     if not NameQuest or not CFrameQ or not CFrameMon or not NameMon then return end
@@ -3588,7 +3621,7 @@ local function FarmCurrentQuest()
     if not HasQuestActive(NameMon) then
         justTookQuest = true
         if QuestWindowTitle() then
-            pcall(function() CommF_:InvokeServer("AbandonQuest") end)
+            InvokeT(5, "AbandonQuest")
             task.wait(0.3)
         end
 
@@ -3609,8 +3642,8 @@ local function FarmCurrentQuest()
         end
         LandOnGround(40)   -- pisar el suelo junto al NPC antes de pedir la mision
         task.wait(0.3)
-        pcall(function() CommF_:InvokeServer("SetSpawnPoint") end)
-        local okQ, resQ = pcall(function() return CommF_:InvokeServer("StartQuest", NameQuest, QuestLv) end)
+        InvokeT(5, "SetSpawnPoint")
+        local okQ, resQ = InvokeT(8, "StartQuest", NameQuest, QuestLv)
         TPLog("STARTQUEST " .. tostring(NameQuest) .. ":" .. tostring(QuestLv) .. " ok=" .. tostring(okQ) .. " res=" .. tostring(resQ))
         getgenv().TakenQuestKey = tostring(NameQuest) .. ":" .. tostring(QuestLv)
         getgenv().QuestCacheT = 0
@@ -3623,7 +3656,7 @@ local function FarmCurrentQuest()
             task.wait(0.1)
         end
         if not HasQuestActive(NameMon) then
-            CommF_:InvokeServer("StartQuest", NameQuest, QuestLv)
+            InvokeT(8, "StartQuest", NameQuest, QuestLv)
             getgenv().TakenQuestKey = tostring(NameQuest) .. ":" .. tostring(QuestLv)
             getgenv().QuestCacheT = 0
             task.wait(1)
@@ -4128,7 +4161,8 @@ task.spawn(function()
         local sb = game:GetService("ReplicatedStorage"):FindFirstChild("__ServerBrowser")
         if sb then
             local cands, pending = {}, 0
-            for page = 1, 100 do
+            for page = 1, 25 do
+                task.wait(0.15)   -- escalonado: no lanzar todas las consultas de golpe
                 pending += 1
                 task.spawn(function()
                     local ok, list = pcall(function() return sb:InvokeServer(page) end)
