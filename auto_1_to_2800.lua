@@ -57,6 +57,14 @@ local BringRadius     = 250   -- radio de bring (Quantum: 250)
 local FastAttackDelay = 0
 local MAX_LEVEL       = 2800
 
+-- ORBITA: al atacar, el personaje da vueltas lentas alrededor del mob (y de los que trae el bring)
+-- en vez de quedarse quieto encima. El radio varia suavemente entre MIN y MAX.
+local ORBIT_ENABLED       = true
+local ORBIT_RADIUS_MIN    = 10    -- studs
+local ORBIT_RADIUS_MAX    = 20    -- studs
+local ORBIT_SPEED         = 0.7   -- rad/s (~9 s por vuelta completa); mas bajo = mas lento
+local ORBIT_RADIUS_PERIOD = 12    -- s que tarda el radio en ir de MIN a MAX y volver
+
 --====================================================================
 -- AJUSTES DEL MODO RAPIDO A SEA 3 (lo unico que normalmente tocas)
 --====================================================================
@@ -2989,14 +2997,26 @@ local function InRaidNow()
     return (vis or LocalPlayer:GetAttribute("IslandRaiding")) and true or false
 end
 
+local OrbitAngle, OrbitLastT = 0, tick()
+
 local function KillTargetMob(mob, requireQuestMon, raidMode, zoneCheck)
     if not mob or not mob:FindFirstChild("Humanoid") or not mob:FindFirstChild("HumanoidRootPart") then return end
+    OrbitLastT = tick()
 
-    -- Posicion de farmeo (Quantum): encima del mob, PosY limitado a 5-25, +0.5 en Z
+    -- Posicion de farmeo: orbitando alrededor del mob (radio ORBIT_RADIUS_MIN..MAX) a la altura PosY (5-25).
+    -- Con ORBIT_ENABLED = false vuelve a quedarse quieto encima (Quantum: +0.5 en Z).
     local function FarmCF(m)
         local r = m:FindFirstChild("HumanoidRootPart") or m.PrimaryPart
         if not r then return nil end
-        return CFrame.new(r.Position + Vector3.new(0, math.clamp(PosY, 5, 25), 0.5))
+        local h = math.clamp(PosY, 5, 25)
+        if not ORBIT_ENABLED then
+            return CFrame.new(r.Position + Vector3.new(0, h, 0.5))
+        end
+        local breathe = 0.5 + 0.5 * math.sin(tick() * 2 * math.pi / ORBIT_RADIUS_PERIOD)
+        local rad = ORBIT_RADIUS_MIN + (ORBIT_RADIUS_MAX - ORBIT_RADIUS_MIN) * breathe
+        local pos = r.Position + Vector3.new(math.cos(OrbitAngle) * rad, h, math.sin(OrbitAngle) * rad)
+        -- mirando hacia el mob (solo en horizontal, el personaje no se inclina)
+        return CFrame.lookAt(pos, Vector3.new(r.Position.X, pos.Y, r.Position.Z))
     end
 
     local goal = FarmCF(mob)
@@ -3056,6 +3076,11 @@ local function KillTargetMob(mob, requireQuestMon, raidMode, zoneCheck)
         end
         -- Seguir al mob encima (suave, sin snaps)
         local curHrp = LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+        if ORBIT_ENABLED then
+            local nowO = tick()
+            OrbitAngle = (OrbitAngle + ORBIT_SPEED * math.min(nowO - OrbitLastT, 0.2)) % (2 * math.pi)
+            OrbitLastT = nowO
+        end
         goal = FarmCF(mob)
         if curHrp and goal then
             if (curHrp.Position - goal.Position).Magnitude > 3 then
