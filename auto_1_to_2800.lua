@@ -237,7 +237,7 @@ end)
 -- 0.1 GRAFICOS AL MINIMO (sin texturas, materiales planos, sin particulas/sombras/ropa)
 --====================================================================
 local LOW_GFX    = true    -- false = desactiva todo este bloque
-local DISABLE_3D = false   -- true = NO dibuja el mundo 3D (pantalla negra, maximo FPS; el panel sigue visible)
+local DISABLE_3D = getgenv().DISABLE_3D == true   -- se cambia desde el loader: true = pantalla sin 3D
 
 local KILL_CLASSES = { Decal = true, Texture = true, SurfaceAppearance = true,
     Shirt = true, Pants = true, ShirtGraphic = true, Accessory = true }
@@ -260,6 +260,9 @@ local function LowGfx(v)
         end
     end)
 end
+
+-- Funciona aunque LOW_GFX sea false; con false vuelve a activar el 3D
+pcall(function() RunService:Set3dRenderingEnabled(not DISABLE_3D) end)
 
 if LOW_GFX then
     task.spawn(function()
@@ -299,10 +302,6 @@ if LOW_GFX then
         end
         -- Todo lo nuevo (mobs, efectos, mapa que carga por streaming)
         A2800.Track(Workspace.DescendantAdded:Connect(LowGfx))
-
-        if DISABLE_3D then
-            pcall(function() RunService:Set3dRenderingEnabled(false) end)
-        end
     end)
 end
 
