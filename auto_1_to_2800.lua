@@ -1396,6 +1396,7 @@ CollectionService:GetInstanceAddedSignal("QuantumBringTag"):Connect(function(m)
         end
         local untilT = tick() + 25
         local far = 0
+        local origCC = {}
         while IsActive() and m.Parent and mr.Parent and mh.Health > 0
               and m:HasTag("QuantumBringTag") and tick() < untilT do
             local myHrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
@@ -1403,7 +1404,10 @@ CollectionService:GetInstanceAddedSignal("QuantumBringTag"):Connect(function(m)
             if myHrp and cache then
                 if (myHrp.Position - mr.Position).Magnitude <= BringRadius + 50 then
                     for _, part in ipairs(m:GetChildren()) do
-                        if part:IsA("BasePart") then part.CanCollide = false end
+                        if part:IsA("BasePart") then
+                            if origCC[part] == nil then origCC[part] = part.CanCollide end
+                            part.CanCollide = false
+                        end
                     end
                     mr.AssemblyLinearVelocity = Vector3.zero
                     mr.AssemblyAngularVelocity = Vector3.zero
@@ -1420,6 +1424,12 @@ CollectionService:GetInstanceAddedSignal("QuantumBringTag"):Connect(function(m)
         end
         pcall(function() if bp then bp:Destroy() end end)
         pcall(function() m:RemoveTag("QuantumBringTag") end)
+        -- Al soltarlo se devuelve la colision original: sin esto el mob atraviesa el piso y cae al vacio
+        pcall(function()
+            for part, cc in pairs(origCC) do
+                if part.Parent then part.CanCollide = cc end
+            end
+        end)
     end)
 end)
 
@@ -1689,6 +1699,7 @@ task.spawn(function()
                 local r1, r2 = rf:InvokeServer({ Context = "Purchase", BoxName = "ZiolesGacha" })
                 -- Guardar hora del roll en el archivo e iniciar la espera de 2h
                 getgenv().LastFruitRollTime = os.time()
+                TPLog("COMPRA FRUTA (gacha) | r1=" .. tostring(r1) .. " | estado=" .. tostring(CurrentStatusText))
                 LogFruitRoll("Compra=" .. tostring(r1))
                 getgenv().LastFruitRoll = "Compra=" .. tostring(r1)
                     .. " ok=" .. tostring(type(r2) == "table" and r2.RequirementsMet)
@@ -1753,6 +1764,7 @@ task.spawn(function()
                                     end)
                                 end
                                 getgenv().LastStore = key .. " => " .. tostring(ok) .. "/" .. tostring(res)
+                                TPLog("GUARDAR FRUTA | " .. getgenv().LastStore .. " | estado=" .. tostring(CurrentStatusText))
                                 task.wait(0.3)
                                 if not child:IsDescendantOf(game) or child.Parent == nil or res == true then
                                     storeCooldown[key] = nil
@@ -1766,6 +1778,30 @@ task.spawn(function()
                 end
             end
         end)
+    end
+end)
+
+-- DIAGNOSTICO: registra el mensaje de desconexion/kick y, cada 20 s, lo que estaba haciendo.
+-- Si te saca del juego, abre TPLog_<cuenta>.txt: las ultimas lineas dicen que pasaba justo antes.
+task.spawn(function()
+    local function Ctx()
+        local h = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+        return string.format("estado=%s | pos=%s | tienda=%s | ruleta=%s",
+            tostring(CurrentStatusText), h and V3(h.Position) or "?",
+            tostring(getgenv().LastStore), tostring(getgenv().LastFruitRoll))
+    end
+    pcall(function()
+        game:GetService("GuiService").ErrorMessageChanged:Connect(function(msg)
+            if msg and msg ~= "" then TPLog("DESCONEXION | mensaje=" .. tostring(msg) .. " | " .. Ctx()) end
+        end)
+    end)
+    pcall(function()
+        LocalPlayer.OnTeleport:Connect(function(st)
+            TPLog("TELEPORT | estado=" .. tostring(st) .. " | " .. Ctx())
+        end)
+    end)
+    while IsActive() and task.wait(20) do
+        TPLog("LATIDO | " .. Ctx())
     end
 end)
 
@@ -1998,6 +2034,10 @@ local SKY_HIGH       = Vector3.new(-6023.58, 5469.72, 2203.31)
 local SKY_HIGH_MIN_Y = 2200  -- Upper Skylands esta muy por encima de las nubes (Y~1092)
 -- Mobs que viven arriba (si ya estas arriba, no bajar)
 local UPPER_SKY_MOBS = { ["Shanda"] = true, ["Royal Squad"] = true, ["Royal Soldier"] = true }
+-- Zona de farmeo del cielo alto: mobs/posiciones fuera de este radio (horizontal) o altura se ignoran,
+-- asi no persigue mobs caidos al vacio ni se aleja del spawn. Ajusta si tu zona es mas grande.
+local SKY_ZONE_RADIUS = 400
+local SKY_ZONE_DY     = 80
 -- Solo mobs de Upper Skylands necesitan subir por el portal
 local SKY_CLIMB_MOBS = { ["Shanda"] = true, ["Royal Squad"] = true, ["Royal Soldier"] = true }
 
@@ -2888,7 +2928,7 @@ local function InRaidNow()
     return (vis or LocalPlayer:GetAttribute("IslandRaiding")) and true or false
 end
 
-local function KillTargetMob(mob, requireQuestMon, raidMode)
+local function KillTargetMob(mob, requireQuestMon, raidMode, zoneCheck)
     if not mob or not mob:FindFirstChild("Humanoid") or not mob:FindFirstChild("HumanoidRootPart") then return end
 
     -- Posicion de farmeo (Quantum): encima del mob, PosY limitado a 5-25, +0.5 en Z
@@ -2940,6 +2980,14 @@ local function KillTargetMob(mob, requireQuestMon, raidMode)
             nextFruitCheck = tick() + 0.5
             local canBuy = (not First_Sea or CoreAbilitiesUnlocked()) and NextBuyCandidate() ~= nil
             if (FruitAvailable() or canBuy) and tick() >= (getgenv().RaidBusyUntil or 0) then break end
+        end
+        -- Correa de zona: si el mob se sale/cae fuera de la zona, se abandona (no se le sigue)
+        if zoneCheck then
+            local zr = mob:FindFirstChild("HumanoidRootPart")
+            if not zr or not zoneCheck(zr.Position) then
+                TPLog("ZONA | mob fuera de zona, se abandona: " .. tostring(mob.Name))
+                break
+            end
         end
         if tick() >= nextEquip then
             nextEquip = tick() + 0.5
@@ -3484,13 +3532,37 @@ local function FarmCurrentQuest()
 
     SetStatus("Farmeando " .. tostring(Ms) .. " (" .. tostring(NameQuest) .. ")")
 
+    -- Zona de farmeo (solo mobs del cielo alto): centro de los spawns del mob (o su posicion base)
+    local zoneLimited = UPPER_SKY_MOBS[Ms] == true
+    local spawnCenter = CFrameMon.Position
+    do
+        local center, n = Vector3.zero, 0
+        local sf = Workspace:FindFirstChild("_WorldOrigin") and Workspace._WorldOrigin:FindFirstChild("EnemySpawns")
+        if sf then
+            for _, sp in ipairs(sf:GetChildren()) do
+                if sp:IsA("BasePart") and IsTargetMobName(sp.Name, Ms)
+                   and (sp.Position - CFrameMon.Position).Magnitude <= 600 then
+                    center += sp.Position
+                    n += 1
+                end
+            end
+        end
+        if n > 0 then spawnCenter = center / n end
+    end
+    local function InZone(pos)
+        local dx, dz = pos.X - spawnCenter.X, pos.Z - spawnCenter.Z
+        return math.sqrt(dx * dx + dz * dz) <= SKY_ZONE_RADIUS and math.abs(pos.Y - spawnCenter.Y) <= SKY_ZONE_DY
+    end
+    local zoneCheck = zoneLimited and InZone or nil
+
     local function PickQuestMob()
         local best, bestScore = nil, math.huge
         local myHrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
         for _, mob in ipairs(Workspace.Enemies:GetChildren()) do
             local h = mob:FindFirstChild("Humanoid")
             local r = mob:FindFirstChild("HumanoidRootPart")
-            if h and r and h.Health > 0 and IsTargetMobName(mob.Name, Ms) then
+            if h and r and h.Health > 0 and IsTargetMobName(mob.Name, Ms)
+               and (not zoneCheck or zoneCheck(r.Position)) then
                 local d = myHrp and (r.Position - myHrp.Position).Magnitude or 0
                 -- Priorizar el mas cercano; a distancia similar, rematar al que tenga menos vida
                 local score = d + (h.Health / math.max(h.MaxHealth, 1)) * 20
@@ -3505,7 +3577,7 @@ local function FarmCurrentQuest()
     local found = PickQuestMob()
     if found then
         SetStatus("Atacando " .. tostring(found.Name))
-        KillTargetMob(found, NameMon)
+        KillTargetMob(found, NameMon, nil, zoneCheck)
         local k = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
         if k then getgenv().LastKill = { mob = Ms, pos = k.Position } end
         return
@@ -3513,28 +3585,15 @@ local function FarmCurrentQuest()
 
     -- Sin mobs vivos: esperar el respawn en el CENTRO de sus spawns, a la altura de farmeo (PosY),
     -- asi el primero que aparece ya queda a rango de golpe y no hay que bajar a atacarlo.
-    local center, n = Vector3.zero, 0
-    local spawnsFolder = Workspace:FindFirstChild("_WorldOrigin") and Workspace._WorldOrigin:FindFirstChild("EnemySpawns")
-    if spawnsFolder then
-        for _, sp in ipairs(spawnsFolder:GetChildren()) do
-            if sp:IsA("BasePart") and IsTargetMobName(sp.Name, Ms)
-               and (sp.Position - CFrameMon.Position).Magnitude <= 600 then
-                center += sp.Position
-                n += 1
-            end
-        end
-    end
-    local spawnPos = (n > 0) and (center / n) or CFrameMon.Position
+    local spawnPos = spawnCenter
     SetStatus("Esperando spawn de " .. tostring(Ms) .. "...")
     local waitCF = CFrame.new(spawnPos + Vector3.new(0, math.clamp(PosY, 5, 25), 0))
-    -- Royal Soldier: esperar donde estaba el ultimo NPC, no en el centro de los spawns
-    local last = getgenv().LastKill
-    if Ms == "Royal Soldier" and last and last.mob == Ms and (last.pos - CFrameMon.Position).Magnitude <= 600 then
-        waitCF = CFrame.new(last.pos)
-    end
+    -- Royal Soldier (cielo): al esperar se queda EXACTAMENTE donde esta, sin ir a ningun lado
+    local holdStill = (Ms == "Royal Soldier")
     local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
     if not hrp then return end
-    if (hrp.Position - waitCF.Position).Magnitude > 10 then
+    local holdCF = hrp.CFrame
+    if not holdStill and (hrp.Position - waitCF.Position).Magnitude > 10 then
         TweenTo(waitCF)
     end
     hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
@@ -3554,10 +3613,21 @@ local function FarmCurrentQuest()
     local untilT, nextCheck = tick() + 2, 0
     while IsActive() and tick() < untilT do
         task.wait()
+        if holdStill then
+            -- Clavado en su sitio mientras no haya mobs
+            local hh = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+            -- Solo corrige si se desplazo de verdad (evita escribir el CFrame en cada frame)
+            if hh then
+                if (hh.Position - holdCF.Position).Magnitude > 3 then
+                    hh.CFrame = holdCF
+                end
+                hh.AssemblyLinearVelocity = Vector3.zero
+            end
+        end
         local m = PickQuestMob()
         if m then
             SetStatus("Atacando " .. tostring(m.Name))
-            KillTargetMob(m, NameMon)
+            KillTargetMob(m, NameMon, nil, zoneCheck)
             local k = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
             if k then getgenv().LastKill = { mob = Ms, pos = k.Position } end
             return
