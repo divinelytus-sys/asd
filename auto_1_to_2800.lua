@@ -1387,7 +1387,7 @@ local function HasQuestActive(nameMon)
 end
 
 -- Bring estilo Quantum: mobs del mismo nombre cerca (<= BringRadius del objetivo y de ti) reciben
--- el tag QuantumBringTag (max 4 por ciclo, max 8 en total) y un BodyPosition hacia la posicion del objetivo.
+-- el tag QuantumBringTag (1 por ciclo, max 2 traidos + el objetivo = 3) y un BodyPosition hacia la posicion del objetivo.
 local BringCache = {}
 local lastBringTick, lastSimTick = 0, 0
 
@@ -1415,14 +1415,17 @@ local function QuantumBringEnemies(targetMob)
             BringCache[targetMob.Name] = tHrp.CFrame
         end
 
-        local tagged = CollectionService:GetTagged("QuantumBringTag")
-        for _, m in ipairs(tagged) do
+        -- Maximo 3 agrupados: el objetivo + 2 traidos
+        local brought = 0
+        for _, m in ipairs(CollectionService:GetTagged("QuantumBringTag")) do
             local h = m:FindFirstChildOfClass("Humanoid")
-            if not m.Parent or not h or h.Health <= 0 then
+            if not m.Parent or not h or h.Health <= 0 or m == targetMob or m.Name ~= targetMob.Name then
                 pcall(function() m:RemoveTag("QuantumBringTag") end)
+            else
+                brought += 1
             end
         end
-        if #tagged >= 8 then return end
+        if brought >= 2 then return end
 
         local added = 0
         for _, m in ipairs(Workspace.Enemies:GetChildren()) do
@@ -1513,13 +1516,9 @@ CollectionService:GetInstanceAddedSignal("QuantumBringTag"):Connect(function(m)
     end)
 end)
 
--- Ritmo de golpes: alterna 0.3 y 0.4
-local ATTACK_PATTERN = { 0.3, 0.4 }
-local ATTACK_SLOW = 0.4
-local ATTACK_SLOW_CHANCE = 0      -- 0 = ritmo fijo, sin golpes lentos al azar
-local AttackIdx = 1
-local ATTACK_INTERVAL = ATTACK_PATTERN[1]   -- segundos hasta el siguiente golpe
-local LastAttackTick = 0
+-- Fast attack: un golpe cada 0.4 s en su propio ciclo (no frena al bring ni la orbita)
+local ATTACK_DELAY = 0.4
+local AttackTarget, AttackTargetTick = nil, 0
 
 -- Fast attack copiado del metodo de Quantum (quantum.lua):
 --  * RegisterAttack (RE) + RegisterHit via require(Modules.Net):RemoteEvent("RegisterHit", true)
@@ -1579,13 +1578,6 @@ local function AtkWhy(key, msg)
 end
 
 local function QuantumFastAttack(primaryMob)
-    if tick() - LastAttackTick < ATTACK_INTERVAL then return end
-    LastAttackTick = tick()
-    AttackIdx = AttackIdx % #ATTACK_PATTERN + 1
-    ATTACK_INTERVAL = ATTACK_PATTERN[AttackIdx]
-    -- De vez en cuando un golpe mas lento de 0.4
-    if math.random() < ATTACK_SLOW_CHANCE then ATTACK_INTERVAL = ATTACK_SLOW end
-
     pcall(function()
         local char = LocalPlayer.Character
         local hrp = char and (char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart)
@@ -1637,6 +1629,16 @@ local function QuantumFastAttack(primaryMob)
         end
     end)
 end
+
+task.spawn(function()
+    while IsActive() do
+        task.wait(ATTACK_DELAY)
+        -- solo pega si el farm marco un objetivo hace un instante
+        if AttackTarget and tick() - AttackTargetTick < 0.2 then
+            QuantumFastAttack(AttackTarget)
+        end
+    end
+end)
 
 --====================================================================
 -- 4. STATS, HAKI, MOVILIDAD Y AUTO GIRAR / ALMACENAR FRUTAS (QUANTUM)
@@ -3141,7 +3143,7 @@ local function KillTargetMob(mob, requireQuestMon, raidMode, zoneCheck)
             curHrp.AssemblyLinearVelocity = Vector3.zero
         end
         QuantumBringEnemies(mob)
-        QuantumFastAttack(mob)
+        AttackTarget, AttackTargetTick = mob, tick()
     end
 
     -- Seguir flotando al matar: sin el BodyClip el personaje se cae (noclip) hasta el siguiente mob
