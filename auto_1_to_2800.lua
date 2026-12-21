@@ -1391,6 +1391,7 @@ end
 local BringCache = {}
 local lastBringTick, lastSimTick = 0, 0
 
+local BRING_SPEED = 45   -- studs/s al acercar mobs; mas bajo = mas suave
 local function QuantumBringEnemies(targetMob)
     pcall(function()
         local char = LocalPlayer.Character
@@ -1408,7 +1409,11 @@ local function QuantumBringEnemies(targetMob)
                 sethiddenproperty(LocalPlayer, "MaxSimulationRadius", simR)
             end)
         end
-        BringCache[targetMob.Name] = tHrp.CFrame
+        -- El punto de reunion solo cambia si el objetivo se aleja: evita que los mobs tiemblen
+        local old = BringCache[targetMob.Name]
+        if not old or (old.Position - tHrp.Position).Magnitude > 12 then
+            BringCache[targetMob.Name] = tHrp.CFrame
+        end
 
         local tagged = CollectionService:GetTagged("QuantumBringTag")
         for _, m in ipairs(tagged) do
@@ -1430,7 +1435,7 @@ local function QuantumBringEnemies(targetMob)
                        and (mr.Position - hrp.Position).Magnitude <= BringRadius then
                         m:AddTag("QuantumBringTag")
                         added += 1
-                        if added >= 4 then return end
+                        if added >= 1 then return end   -- de uno en uno
                     end
                 end
             end
@@ -1452,14 +1457,15 @@ CollectionService:GetInstanceAddedSignal("QuantumBringTag"):Connect(function(m)
             bp = Instance.new("BodyPosition")
             bp.Name = "BringBodyPos"
             bp.MaxForce = Vector3.new(1000000, 1000000, 1000000)
-            bp.P = 8000
-            bp.D = 600
+            bp.P = 6000
+            bp.D = 900
             bp.Position = mr.Position
             bp.Parent = mr
         end
         local untilT = tick() + 25
         local far = 0
         local origCC = {}
+        local point, lastT = mr.Position, tick()   -- punto guia que avanza poco a poco
         while IsActive() and m.Parent and mr.Parent and mh.Health > 0
               and m:HasTag("QuantumBringTag") and tick() < untilT do
             local myHrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
@@ -1472,9 +1478,20 @@ CollectionService:GetInstanceAddedSignal("QuantumBringTag"):Connect(function(m)
                             part.CanCollide = false
                         end
                     end
-                    mr.AssemblyLinearVelocity = Vector3.zero
                     mr.AssemblyAngularVelocity = Vector3.zero
-                    bp.Position = cache.Position
+                    local now = tick()
+                    local delta = cache.Position - point
+                    local dist = delta.Magnitude
+                    if dist > 0.1 then
+                        -- frena al llegar (ultimos 15 studs)
+                        local speed = BRING_SPEED * math.clamp(dist / 15, 0.25, 1)
+                        point += delta.Unit * math.min(dist, speed * math.min(now - lastT, 0.1))
+                    end
+                    lastT = now
+                    -- si el mob se atora, el guia no se le adelanta demasiado
+                    local lead = point - mr.Position
+                    if lead.Magnitude > 8 then point = mr.Position + lead.Unit * 8 end
+                    bp.Position = point
                     far = 0
                 else
                     far += 1
