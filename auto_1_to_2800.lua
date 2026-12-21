@@ -3677,3 +3677,39 @@ task.spawn(function()
         task.wait(10)
     end
 end)
+
+-- PRISION: si aparece el texto flotante, habla con el prisionero; si no lo detecta, lo intenta cada 15 s
+task.spawn(function()
+    local RS = game:GetService("ReplicatedStorage")
+    local gui = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
+    local remote, last = nil, 0
+
+    local function SeeText()
+        for _, root in ipairs({ gui, workspace:FindFirstChild("Enemies"), workspace:FindFirstChild("NPCs") }) do
+            for _, d in ipairs(root:GetDescendants()) do
+                if (d:IsA("TextLabel") or d:IsA("TextButton")) and d.Visible and string.find(string.lower(d.Text), "escap", 1, true) then
+                    -- ignora el panel del propio script y textos ocultos
+                    local layer = d:FindFirstAncestorWhichIsA("LayerCollector")
+                    if layer and layer.Enabled and not string.find(d.Text, "Objetivo", 1, true) then return d.Text end
+                end
+            end
+        end
+    end
+
+    while IsActive() and task.wait(1) do
+        if tostring(Ms):find("Prisoner") then
+            local ok, text = pcall(SeeText)
+            local seen = ok and text
+            if (seen and tick() - last > 3) or tick() - last > 15 then
+                last = tick()
+                remote = remote or RS:FindFirstChild("BonusMomentsRemoteFunction", true)
+                if remote then
+                    local sent, res = pcall(function()
+                        return remote:InvokeServer("Escape from Alcatraz", "Provoke", "Raft")
+                    end)
+                    print("[Prision] hablar:", sent, res, seen or "(sin texto)")
+                end
+            end
+        end
+    end
+end)
