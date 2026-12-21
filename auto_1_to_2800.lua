@@ -74,6 +74,15 @@ local CFG = {
     RAID_NAME = "Flame",
 }
 
+-- El boton de la UI guarda su estado en un archivo (el script se reinicia al cambiar de Sea)
+local RAID_FILE = "RaidToggle_" .. string.gsub(LocalPlayer.Name, "[^%w_%-]", "_") .. ".txt"
+pcall(function()
+    if isfile and readfile and isfile(RAID_FILE) then
+        local v = string.match(readfile(RAID_FILE), "[01]")
+        if v then CFG.SKIP_FRAGMENTS = (v == "0") end   -- archivo: 1 = raids activadas, 0 = apagadas
+    end
+end)
+
 --====================================================================
 -- 0. FAST FLAGS Y OPTIMIZACION DE RENDIMIENTO
 --====================================================================
@@ -245,17 +254,22 @@ task.spawn(function()
     local old = parentGui:FindFirstChild("Auto2800TopBar")
     if old then old:Destroy() end
 
-    local CARD_W      = 480
-    local COLLAPSED_H = 72
-    local PANEL_H     = 270
+    local vpX, vpY = 1000, 700
+    pcall(function()
+        local vp = Workspace.CurrentCamera.ViewportSize
+        vpX, vpY = vp.X, vp.Y
+    end)
+    local CARD_W      = math.clamp(vpX - 24, 380, 660)
+    local COLLAPSED_H = 128
+    local PANEL_H     = math.clamp(vpY - 220, 240, 400)
     local expanded    = false
 
     -- Colores del texto enriquecido
-    local C_HEAD = "rgb(90,200,255)"
-    local C_OK   = "rgb(120,255,180)"
-    local C_NOW  = "rgb(255,215,100)"
-    local C_DIM  = "rgb(150,155,175)"
-    local C_TXT  = "rgb(225,228,242)"
+    local C_HEAD = "rgb(178,128,255)"   -- violeta sombra
+    local C_OK   = "rgb(140,255,200)"
+    local C_NOW  = "rgb(255,92,132)"    -- carmesi
+    local C_DIM  = "rgb(140,128,168)"
+    local C_TXT  = "rgb(232,224,250)"
 
     local function esc(s)
         s = tostring(s)
@@ -317,7 +331,7 @@ task.spawn(function()
             { "Sea 1: farmear hasta Lv 700",                                   sea > 1 or lv >= 700 },
             { "Sea 1: Detective, llave, Ice Admiral y viajar a Sea 2",          sea > 1 },
             { "Sea 2: farmear hasta Lv 1200",                                   sea > 2 or lv >= 1200 },
-            { "Sea 2: Flame Raid (1500 frags) y comprar Dragon Breath",         sea > 2 or hasDragon },
+            { CFG.SKIP_FRAGMENTS and "Sea 2: raids apagadas (sin Dragon)" or "Sea 2: Flame Raid (1500 frags) y comprar Dragon Breath",         sea > 2 or hasDragon or CFG.SKIP_FRAGMENTS },
             { "Sea 2: subir a Lv 1500",                                         sea > 2 or lv >= 1500 },
             { "Sea 2: Bartilo, Trevor (fruta $1M+), Don Swan, rip_indra y Sea 3", sea > 2 },
             { "Sea 3: farmear hasta Lv " .. MAX_LEVEL,                          lv >= MAX_LEVEL },
@@ -410,26 +424,35 @@ task.spawn(function()
     local card = Instance.new("Frame")
     card.Size = UDim2.new(0, CARD_W, 0, COLLAPSED_H)
     card.Position = UDim2.new(0.5, -CARD_W / 2, 0, 12)
-    card.BackgroundColor3 = Color3.fromRGB(16, 18, 28)
-    card.BackgroundTransparency = 0.08
+    card.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+    card.BackgroundTransparency = 0.05
     card.BorderSizePixel = 0
     card.ClipsDescendants = true
     card.Parent = sg
 
     local corner = Instance.new("UICorner")
-    corner.CornerRadius = UDim.new(0, 14)
+    corner.CornerRadius = UDim.new(0, 18)
     corner.Parent = card
 
+    local bgGrad = Instance.new("UIGradient")
+    bgGrad.Color = ColorSequence.new({
+        ColorSequenceKeypoint.new(0, Color3.fromRGB(24, 12, 44)),
+        ColorSequenceKeypoint.new(0.55, Color3.fromRGB(10, 6, 20)),
+        ColorSequenceKeypoint.new(1, Color3.fromRGB(3, 2, 8))
+    })
+    bgGrad.Rotation = 90
+    bgGrad.Parent = card
+
     local stroke = Instance.new("UIStroke")
-    stroke.Thickness = 2
+    stroke.Thickness = 3
     stroke.Parent = card
 
     local strokeGrad = Instance.new("UIGradient")
     strokeGrad.Color = ColorSequence.new({
-        ColorSequenceKeypoint.new(0.0, Color3.fromRGB(255, 85, 160)),
-        ColorSequenceKeypoint.new(0.33, Color3.fromRGB(90, 200, 255)),
-        ColorSequenceKeypoint.new(0.66, Color3.fromRGB(120, 255, 180)),
-        ColorSequenceKeypoint.new(1.0, Color3.fromRGB(255, 85, 160))
+        ColorSequenceKeypoint.new(0.0, Color3.fromRGB(150, 70, 255)),
+        ColorSequenceKeypoint.new(0.35, Color3.fromRGB(28, 14, 60)),
+        ColorSequenceKeypoint.new(0.65, Color3.fromRGB(255, 50, 100)),
+        ColorSequenceKeypoint.new(1.0, Color3.fromRGB(150, 70, 255))
     })
     strokeGrad.Parent = stroke
 
@@ -449,18 +472,23 @@ task.spawn(function()
     end
 
     -- Fila 1: titulo (izq), dinero (der), flecha
-    local titleLabel = newLabel(UDim2.new(1, -222, 0, 20), UDim2.new(0, 12, 0, 6), Enum.Font.GothamBold, 13,
-        Color3.fromRGB(255, 255, 255), Enum.TextXAlignment.Left, "SEA 1  •  Lv. 1 / " .. MAX_LEVEL .. " (0.0%)")
-    local metaLabel = newLabel(UDim2.new(0, 184, 0, 20), UDim2.new(1, -210, 0, 6), Enum.Font.GothamSemibold, 12,
-        Color3.fromRGB(170, 235, 255), Enum.TextXAlignment.Right, "$0  |  0 Frags")
-    local arrowLabel = newLabel(UDim2.new(0, 18, 0, 20), UDim2.new(1, -26, 0, 6), Enum.Font.GothamBold, 12,
+    local titleLabel = newLabel(UDim2.new(1, -300, 0, 26), UDim2.new(0, 16, 0, 8), Enum.Font.GothamBlack, 19,
+        Color3.fromRGB(240, 232, 255), Enum.TextXAlignment.Left, "SEA 1  •  Lv. 1 / " .. MAX_LEVEL .. " (0.0%)")
+    local titleGlow = Instance.new("UIStroke")
+    titleGlow.Color = Color3.fromRGB(130, 50, 255)
+    titleGlow.Thickness = 1.2
+    titleGlow.Transparency = 0.45
+    titleGlow.Parent = titleLabel
+    local metaLabel = newLabel(UDim2.new(0, 250, 0, 26), UDim2.new(1, -302, 0, 8), Enum.Font.GothamSemibold, 16,
+        Color3.fromRGB(196, 150, 255), Enum.TextXAlignment.Right, "$0  |  0 Frags")
+    local arrowLabel = newLabel(UDim2.new(0, 26, 0, 26), UDim2.new(1, -38, 0, 8), Enum.Font.GothamBold, 17,
         Color3.fromRGB(255, 255, 255), Enum.TextXAlignment.Center, "▼")
 
     -- Fila 2: barra de progreso
     local barBg = Instance.new("Frame")
-    barBg.Size = UDim2.new(1, -24, 0, 14)
-    barBg.Position = UDim2.new(0, 12, 0, 29)
-    barBg.BackgroundColor3 = Color3.fromRGB(32, 36, 52)
+    barBg.Size = UDim2.new(1, -32, 0, 18)
+    barBg.Position = UDim2.new(0, 16, 0, 40)
+    barBg.BackgroundColor3 = Color3.fromRGB(20, 14, 36)
     barBg.BorderSizePixel = 0
     barBg.ClipsDescendants = true
     barBg.Parent = card
@@ -481,19 +509,55 @@ task.spawn(function()
 
     local fillGrad = Instance.new("UIGradient")
     fillGrad.Color = ColorSequence.new({
-        ColorSequenceKeypoint.new(0.0, Color3.fromRGB(255, 95, 109)),
-        ColorSequenceKeypoint.new(0.25, Color3.fromRGB(255, 195, 113)),
-        ColorSequenceKeypoint.new(0.5, Color3.fromRGB(72, 239, 175)),
-        ColorSequenceKeypoint.new(0.75, Color3.fromRGB(70, 195, 255)),
-        ColorSequenceKeypoint.new(1.0, Color3.fromRGB(190, 110, 255))
+        ColorSequenceKeypoint.new(0.0, Color3.fromRGB(70, 20, 170)),
+        ColorSequenceKeypoint.new(0.35, Color3.fromRGB(140, 70, 255)),
+        ColorSequenceKeypoint.new(0.7, Color3.fromRGB(225, 70, 210)),
+        ColorSequenceKeypoint.new(1.0, Color3.fromRGB(255, 80, 130))
     })
     fillGrad.Parent = barFill
 
     -- Fila 3: estado actual (izq) y habilidades activas (der)
-    local statusLabel = newLabel(UDim2.new(1, -140, 0, 18), UDim2.new(0, 12, 0, 48), Enum.Font.Gotham, 12,
-        Color3.fromRGB(220, 225, 240), Enum.TextXAlignment.Left, CurrentStatusText)
-    local badgesLabel = newLabel(UDim2.new(0, 120, 0, 18), UDim2.new(1, -132, 0, 48), Enum.Font.GothamBold, 11,
-        Color3.fromRGB(255, 215, 100), Enum.TextXAlignment.Right, "")
+    local statusLabel = newLabel(UDim2.new(1, -32, 0, 22), UDim2.new(0, 16, 0, 64), Enum.Font.Gotham, 15,
+        Color3.fromRGB(214, 204, 238), Enum.TextXAlignment.Left, CurrentStatusText)
+    local badgesLabel = newLabel(UDim2.new(1, -240, 0, 28), UDim2.new(0, 224, 0, 92), Enum.Font.GothamBold, 14,
+        Color3.fromRGB(255, 96, 136), Enum.TextXAlignment.Right, "")
+
+    -- Boton: activar / desactivar las raids (Flame Raid + Dragon)
+    local raidBtn = Instance.new("TextButton")
+    raidBtn.Size = UDim2.new(0, 200, 0, 28)
+    raidBtn.Position = UDim2.new(0, 16, 0, 92)
+    raidBtn.Font = Enum.Font.GothamBold
+    raidBtn.TextSize = 14
+    raidBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    raidBtn.AutoButtonColor = true
+    raidBtn.ZIndex = 10
+    raidBtn.Parent = card
+    local raidCorner = Instance.new("UICorner")
+    raidCorner.CornerRadius = UDim.new(0, 10)
+    raidCorner.Parent = raidBtn
+    local raidStroke = Instance.new("UIStroke")
+    raidStroke.Thickness = 1.5
+    raidStroke.Color = Color3.fromRGB(190, 140, 255)
+    raidStroke.Transparency = 0.25
+    raidStroke.Parent = raidBtn
+
+    local function RefreshRaidBtn()
+        local on = not CFG.SKIP_FRAGMENTS
+        raidBtn.Text = on and "RAIDS: ACTIVADAS" or "RAIDS: APAGADAS"
+        raidBtn.BackgroundColor3 = on and Color3.fromRGB(98, 48, 210) or Color3.fromRGB(64, 16, 32)
+        raidStroke.Color = on and Color3.fromRGB(190, 140, 255) or Color3.fromRGB(255, 70, 110)
+        raidStroke.Transparency = 0.25
+    end
+    RefreshRaidBtn()
+    raidBtn.Activated:Connect(function()
+        CFG.SKIP_FRAGMENTS = not CFG.SKIP_FRAGMENTS
+        pcall(function()
+            if writefile then writefile(RAID_FILE, CFG.SKIP_FRAGMENTS and "0" or "1") end
+        end)
+        RefreshRaidBtn()
+        SetStatus(CFG.SKIP_FRAGMENTS and "Raids APAGADAS: farmea directo a Sea 3"
+            or "Raids ACTIVADAS: Flame Raid hasta 1500 frags y Dragon")
+    end)
 
     -- Panel expandido (lista con scroll)
     local scroll = Instance.new("ScrollingFrame")
@@ -501,8 +565,8 @@ task.spawn(function()
     scroll.Size = UDim2.new(1, -24, 0, PANEL_H - 16)
     scroll.BackgroundTransparency = 1
     scroll.BorderSizePixel = 0
-    scroll.ScrollBarThickness = 4
-    scroll.ScrollBarImageColor3 = Color3.fromRGB(90, 200, 255)
+    scroll.ScrollBarThickness = 6
+    scroll.ScrollBarImageColor3 = Color3.fromRGB(150, 70, 255)
     scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
     scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
     scroll.ScrollingDirection = Enum.ScrollingDirection.Y
@@ -513,13 +577,13 @@ task.spawn(function()
     bodyLabel.AutomaticSize = Enum.AutomaticSize.Y
     bodyLabel.BackgroundTransparency = 1
     bodyLabel.Font = Enum.Font.Gotham
-    bodyLabel.TextSize = 12
+    bodyLabel.TextSize = 15
     bodyLabel.LineHeight = 1.15
     bodyLabel.RichText = true
     bodyLabel.TextWrapped = true
     bodyLabel.TextXAlignment = Enum.TextXAlignment.Left
     bodyLabel.TextYAlignment = Enum.TextYAlignment.Top
-    bodyLabel.TextColor3 = Color3.fromRGB(225, 228, 242)
+    bodyLabel.TextColor3 = Color3.fromRGB(226, 216, 246)
     bodyLabel.Text = ""
     bodyLabel.Parent = scroll
 
@@ -550,6 +614,7 @@ task.spawn(function()
             rot = (rot + 2) % 360
             strokeGrad.Rotation = rot
             fillGrad.Offset = Vector2.new(math.sin(os.clock() * 1.5) * 0.25, 0)
+            titleGlow.Transparency = 0.5 + math.sin(os.clock() * 2) * 0.25
             task.wait(0.03)
         end
     end)
@@ -1103,9 +1168,9 @@ CollectionService:GetInstanceAddedSignal("QuantumBringTag"):Connect(function(m)
 end)
 
 -- Ritmo de golpes: 0.3 -> 0.2 -> 0.3 (se repite), con algun 0.4 de vez en cuando
-local ATTACK_PATTERN = { 0.3, 0.2, 0.3 }
+local ATTACK_PATTERN = { 0.4, 0.3, 0.2, 0.3, 0.4 }
 local ATTACK_SLOW = 0.4
-local ATTACK_SLOW_CHANCE = 0.15   -- 0.15 = 15% de los golpes; sube/baja a gusto
+local ATTACK_SLOW_CHANCE = 0      -- 0 = ritmo fijo, sin golpes lentos al azar
 local AttackIdx = 1
 local ATTACK_INTERVAL = ATTACK_PATTERN[1]   -- segundos hasta el siguiente golpe
 local LastAttackTick = 0
