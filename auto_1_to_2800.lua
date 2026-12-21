@@ -39,6 +39,28 @@ function A2800.Migrate(new)
     end)
 end
 
+-- Desconectar las conexiones de la ejecucion anterior
+for _, c in ipairs(getgenv().Auto2800Conns or {}) do pcall(function() c:Disconnect() end) end
+getgenv().Auto2800Conns = {}
+function A2800.Track(conn)
+    table.insert(getgenv().Auto2800Conns, conn)
+    return conn
+end
+
+-- InvokeServer con limite de tiempo: si el servidor no responde, no deja el script trabado para siempre
+function A2800.Invoke(remote, timeout, ...)
+    local args = table.pack(...)
+    local done, ok, res = false, false, nil
+    task.spawn(function()
+        ok, res = pcall(function() return remote:InvokeServer(table.unpack(args, 1, args.n)) end)
+        done = true
+    end)
+    local t0 = tick()
+    while not done and tick() - t0 < timeout do task.wait(0.1) end
+    if not done then return false, "timeout" end
+    return ok, res
+end
+
 repeat task.wait() until game:IsLoaded() and game.Players.LocalPlayer:FindFirstChild("DataLoaded")
 
 local Players           = game:GetService("Players")
@@ -54,7 +76,7 @@ local CollectionService = game:GetService("CollectionService")
 getgenv().Team = "Marines"
 if LocalPlayer.PlayerGui:FindFirstChild("Main (minimal)") then
     local started = tick()
-    pcall(function()
+    task.spawn(pcall, function()
         ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("CommF_"):InvokeServer("SetTeam", "Marines")
     end)
     local minGui = LocalPlayer.PlayerGui:FindFirstChild("Main (minimal)")
@@ -74,8 +96,63 @@ end
 repeat task.wait() until LocalPlayer.PlayerGui:FindFirstChild("Main")
 repeat task.wait() until LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
 
-local CommF_ = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("CommF_")
-local CommE_ = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("CommE")
+--====================================================================
+-- REGISTRO DE REMOTES (para saber cual dispara el "Security kick")
+-- Guarda las ultimas llamadas del script en Auto2800/Remotes_<cuenta>.txt (con la posicion).
+-- Tras un kick, la ULTIMA linea de ese archivo es la sospechosa.
+-- No usa hooks: solo anota las llamadas que hace este mismo script.
+--====================================================================
+do
+    local lp = game:GetService("Players").LocalPlayer
+    local file = A2800.Path("Remotes_" .. string.gsub(lp.Name, "[^%w_%-]", "_") .. ".txt")
+    local ring, seen = {}, {}
+    local function fmt(v, depth)
+        if type(v) == "table" and (depth or 0) < 1 then
+            local t = {}
+            for k, x in pairs(v) do t[#t + 1] = tostring(k) .. "=" .. fmt(x, 1) end
+            return "{" .. table.concat(t, ",") .. "}"
+        end
+        return tostring(v)
+    end
+    function A2800.RLog(name, method, ...)
+        local args = table.pack(...)
+        pcall(function()
+            local parts = {}
+            for i = 1, args.n do parts[i] = fmt(args[i]) end
+            local call = name .. ":" .. method .. "(" .. table.concat(parts, ", ") .. ")"
+            -- misma llamada repetida en menos de 60 s: no se anota (para no llenar el archivo)
+            if seen[call] and os.time() - seen[call] < 60 then return end
+            seen[call] = os.time()
+            local hrp = lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
+            local pos = hrp and string.format("(%d,%d,%d)", hrp.Position.X, hrp.Position.Y, hrp.Position.Z) or "?"
+            ring[#ring + 1] = os.date("%H:%M:%S") .. " | " .. call .. " | pos=" .. pos
+            if #ring > 60 then table.remove(ring, 1) end
+            if writefile then writefile(file, table.concat(ring, "\n") .. "\n") end
+        end)
+    end
+    function A2800.Wrap(remote, name)
+        return {
+            Real = remote,
+            InvokeServer = function(_, ...)
+                A2800.RLog(name, "InvokeServer", ...)
+                local args = table.pack(...)
+                local out
+                task.spawn(function()
+                    out = table.pack(pcall(function() return remote:InvokeServer(table.unpack(args, 1, args.n)) end))
+                end)
+                local t0 = tick()
+                while not out and tick() - t0 < 15 do task.wait() end
+                if not out then error("timeout " .. name .. " " .. tostring(args[1]), 0) end
+                if not out[1] then error(out[2], 0) end
+                return table.unpack(out, 2, out.n)
+            end,
+            FireServer   = function(_, ...) A2800.RLog(name, "FireServer", ...)   return remote:FireServer(...) end,
+        }
+    end
+end
+
+local CommF_ = A2800.Wrap(ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("CommF_"), "CommF_")
+local CommE_ = A2800.Wrap(ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("CommE"), "CommE")
 
 -- Configuracion interna automatica
 local TweenSpeedMin   = 150
@@ -83,7 +160,8 @@ local TweenSpeedMax   = 180
 local TweenSpeed      = 165   -- vuelo recto siempre entre 150 y 180 studs/s
 local PosY            = 18    -- altura sobre el mob (Quantum: 18, limitado a 5-25)
 local BringRadius     = 250   -- radio de bring (Quantum: 250)
-local FastAttackDelay = 0
+local ATTACK_PATTERN = { 0.4, 0.3, 0.5 }
+local attackPatternIndex = 1
 local MAX_LEVEL       = 2800
 
 -- ORBITA: al atacar, el personaje da vueltas lentas alrededor del mob (y de los que trae el bring)
@@ -112,7 +190,7 @@ local CFG = {
     RAID_NAME = "Flame",
 
     -- Velocidad de vuelo (studs/s): dentro de una isla y entre islas
-    SPEEDS = { 170, 200 }, -- se alternan en cada vuelo
+    SPEEDS = { 150, 175 }, -- se alternan en cada vuelo
 }
 
 -- El boton de la UI guarda su estado en un archivo (el script se reinicia al cambiar de Sea)
@@ -220,7 +298,7 @@ if LOW_GFX then
             if n % 400 == 0 then task.wait() end
         end
         -- Todo lo nuevo (mobs, efectos, mapa que carga por streaming)
-        Workspace.DescendantAdded:Connect(LowGfx)
+        A2800.Track(Workspace.DescendantAdded:Connect(LowGfx))
 
         if DISABLE_3D then
             pcall(function() RunService:Set3dRenderingEnabled(false) end)
@@ -967,7 +1045,7 @@ task.spawn(function()
     task.wait(2)
     for _, code in ipairs(NON_EXP_CODES) do
         RedeemCode(code)
-        task.wait(0.25)
+        task.wait(1.5)
     end
 end)
 
@@ -976,15 +1054,15 @@ end)
 --====================================================================
 -- 3. UTILIDADES QUANTUM: ANTI-AFK, NOCLIP, TWEEN, BRING, FAST ATTACK
 --====================================================================
-LocalPlayer.Idled:Connect(function()
+A2800.Track(LocalPlayer.Idled:Connect(function()
     pcall(function()
         VirtualUser:CaptureController()
         VirtualUser:ClickButton2(Vector2.new())
     end)
-end)
+end))
 
 local noclipParts, noclipChar, noclipT = {}, nil, 0
-RunService.Stepped:Connect(function()
+A2800.Track(RunService.Stepped:Connect(function()
     pcall(function()
         local char = LocalPlayer.Character
         if not char then return end
@@ -1002,7 +1080,7 @@ RunService.Stepped:Connect(function()
             if v.CanCollide then v.CanCollide = false end
         end
     end)
-end)
+end))
 
 -- Camara estable: los mobs pegados al personaje ya no la acercan (Invisicam los vuelve transparentes)
 -- y si algo la deja en Scriptable o apuntando a otro lado, se corrige sola.
@@ -1201,7 +1279,7 @@ local function Milestone(tag)
 end
 
 -- Al reaparecer: cortar cualquier vuelo viejo, releer la mision de inmediato y soltar bloqueos de raid
-LocalPlayer.CharacterAdded:Connect(function()
+A2800.Track(LocalPlayer.CharacterAdded:Connect(function()
     pcall(function()
         if ActiveTween then
             ActiveTween:Cancel()
@@ -1212,7 +1290,7 @@ LocalPlayer.CharacterAdded:Connect(function()
         getgenv().RaidStartWaitUntil = 0
         SetStatus("Reaparecio: volviendo al farm...")
     end)
-end)
+end))
 
 local SpeedIdx = 0
 local function TweenTo(targetCFrame)
@@ -1480,7 +1558,7 @@ local function QuantumBringEnemies(targetMob)
     end)
 end
 
-CollectionService:GetInstanceAddedSignal("QuantumBringTag"):Connect(function(m)
+A2800.Track(CollectionService:GetInstanceAddedSignal("QuantumBringTag"):Connect(function(m)
     task.spawn(function()
         local mr = m:FindFirstChild("HumanoidRootPart") or m.PrimaryPart
         local mh = m:FindFirstChildOfClass("Humanoid")
@@ -1548,10 +1626,8 @@ CollectionService:GetInstanceAddedSignal("QuantumBringTag"):Connect(function(m)
             end
         end)
     end)
-end)
+end))
 
--- Fast attack: un golpe cada 0.4 s en su propio ciclo (no frena al bring ni la orbita)
-local ATTACK_DELAY = 0.4
 local AttackTarget, AttackTargetTick = nil, 0
 
 -- Fast attack copiado del metodo de Quantum (quantum.lua):
@@ -1611,7 +1687,7 @@ local function AtkWhy(key, msg)
     TPLog("ATAQUE | " .. msg .. " | pos=" .. (h and V3(h.Position) or "?") .. " | suelo=" .. tostring(getgenv().GroundMode))
 end
 
-local function QuantumFastAttack(primaryMob)
+local function QuantumFastAttack(primaryMob, attackInterval)
     pcall(function()
         local char = LocalPlayer.Character
         local hrp = char and (char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart)
@@ -1653,7 +1729,7 @@ local function QuantumFastAttack(primaryMob)
         end
         if #hitTargets > 0 then
             if AtkRegAttack and AtkRegHit then
-                AtkRegAttack:FireServer(FastAttackDelay)
+                AtkRegAttack:FireServer(attackInterval)
                 local token = tostring(LocalPlayer.UserId):sub(2, 4) .. tostring(coroutine.running()):sub(11, 15)
                 AtkRegHit:FireServer(hitTargets[1][2], hitTargets, nil, nil, token)
             elseif tick() - (getgenv().LastAtkWarn or 0) > 30 then
@@ -1666,10 +1742,12 @@ end
 
 task.spawn(function()
     while IsActive() do
-        task.wait(ATTACK_DELAY)
+        local attackInterval = ATTACK_PATTERN[attackPatternIndex]
+        attackPatternIndex = attackPatternIndex % #ATTACK_PATTERN + 1
+        task.wait(attackInterval)
         -- solo pega si el farm marco un objetivo hace un instante
         if AttackTarget and tick() - AttackTargetTick < 0.2 then
-            QuantumFastAttack(AttackTarget)
+            QuantumFastAttack(AttackTarget, attackInterval)
         end
     end
 end)
@@ -1834,6 +1912,7 @@ task.spawn(function()
             -- hilo aparte: si InvokeServer se cuelga, este bucle sigue vivo
             task.spawn(function()
                 local ok, err = pcall(function()
+                    A2800.RLog("GachaNetworkRF", "InvokeServer", { SpokeNPC = "Blox Fruit Gacha", Context = "Check", BoxName = "ZiolesGacha" })
                     local chk = rf:InvokeServer({ SpokeNPC = "Blox Fruit Gacha", Context = "Check", BoxName = "ZiolesGacha" })
                     if type(chk) ~= "table" then
                         result = "Check=" .. tostring(chk)
@@ -1844,6 +1923,7 @@ task.spawn(function()
                         result = "no se pudo (dinero o cooldown)"
                         return
                     end
+                    A2800.RLog("GachaNetworkRF", "InvokeServer", { Context = "Purchase", BoxName = "ZiolesGacha" })
                     local r1 = rf:InvokeServer({ Context = "Purchase", BoxName = "ZiolesGacha" })
                     result = "Compra=" .. tostring(r1)
                     SetStatus("Fruta: compra enviada")
@@ -1946,7 +2026,10 @@ task.spawn(function()
         end)
     end)
     while IsActive() and task.wait(20) do
-        TPLog("LATIDO | " .. Ctx())
+        local mem, fps = "?", "?"
+        pcall(function() mem = string.format("%dMB", game:GetService("Stats"):GetTotalMemoryUsageMb()) end)
+        pcall(function() fps = string.format("%d", workspace:GetRealPhysicsFPS()) end)
+        TPLog("LATIDO | mem=" .. mem .. " fps=" .. fps .. " | " .. Ctx())
     end
 end)
 
@@ -2472,7 +2555,7 @@ local function EnsureIsland(e)
                 pcall(function()
                     local net = ReplicatedStorage:WaitForChild("Modules"):WaitForChild("Net")
                     for _ = 1, 2 do
-                        net:WaitForChild("RF/SubmarineWorkerSpeak"):InvokeServer("TravelToSubmergedIsland")
+                        A2800.Invoke(net:WaitForChild("RF/SubmarineWorkerSpeak", 8), 8, "TravelToSubmergedIsland")
                     end
                 end)
                 if WaitForZoneChange(function(pos) return pos.Y <= -500 end, 12) then break end
@@ -3130,7 +3213,7 @@ local function KillTargetMob(mob, requireQuestMon, raidMode, zoneCheck)
           and (not requireQuestMon or HasQuestActive(requireQuestMon))
           and LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("Humanoid")
           and LocalPlayer.Character.Humanoid.Health > 0 do
-        task.wait()
+        local dt = task.wait()
         -- Prioridad: fruta suelta o compra lista (solo si las habilidades base estan listas en Sea 1)
         if raidMode then
             -- En raid nada interrumpe: ni frutas ni compras. Se refresca el bloqueo en cada vuelta.
@@ -3176,7 +3259,9 @@ local function KillTargetMob(mob, requireQuestMon, raidMode, zoneCheck)
         goal = FarmCF(mob)
         if curHrp and goal then
             if (curHrp.Position - goal.Position).Magnitude > 3 then
-                curHrp.CFrame = curHrp.CFrame:Lerp(goal, 0.35)
+                local delta = goal.Position - curHrp.Position
+                local step = math.min(delta.Magnitude * 0.35, 175 * math.min(dt, 0.1))   -- tope de 175 studs/s
+                curHrp.CFrame = goal.Rotation + (curHrp.Position + delta.Unit * step)
             end
             curHrp.AssemblyLinearVelocity = Vector3.zero
         end
@@ -3418,8 +3503,8 @@ local function BuyRaidChip(goToScientist)
             TweenTo(CFrame.new(scientist + Vector3.new(0, 3, 4)))
         end
     end
-    local okC, resC = pcall(function() return CommF_:InvokeServer("RaidsNpc", "Check") end)
-    local okS, resS = pcall(function() return CommF_:InvokeServer("RaidsNpc", "Select", CFG.RAID_NAME) end)
+    local okC, resC = A2800.Invoke(CommF_, 8, "RaidsNpc", "Check")
+    local okS, resS = A2800.Invoke(CommF_, 8, "RaidsNpc", "Select", CFG.RAID_NAME)
     TPLog("RAID | compra chip " .. (goToScientist and "(cerca del NPC)" or "(desde lejos)")
         .. " | check=" .. tostring(resC) .. " select=" .. tostring(resS))
     task.wait(1)
@@ -3553,50 +3638,40 @@ local function HandleSea2ToSea3()
 
     -- Bartilo == 3 -> Trevor + Don Swan + rip_indra
     if CommF_:InvokeServer("TalkTrevor", "1") ~= 0 then
+        if tick() < (getgenv().TrevorNext or 0) then return false end   -- seguir farmeando
         getgenv().HoldFruitUntil = tick() + 40
         local fruitForTrevor = nil
-        local excludedHighValue = {
-            "Magnet", "Kitsune", "Dragon", "Leopard", "Yeti",
-            "Gas", "Dough", "Spirit", "T-Rex", "Mammoth",
-            "Venom", "Control", "Portal", "Buddha", "Rumble"
-        }
-        local function IsSafeForTrevor(fruitName)
-            for _, bad in ipairs(excludedHighValue) do
-                if string.find(fruitName, bad, 1, true) then
-                    return false
-                end
-            end
-            return true
-        end
 
-        -- Prioridad: Quake primero, luego otras frutas $1M+ sin tocar alto valor
+        -- Solo frutas $1M+ de esta lista (Quake primero)
         local millionFruits = {
             "Quake-Quake", "Spider-Spider", "Love-Love", "Sound-Sound",
             "Phoenix-Phoenix", "Pain-Pain", "Gravity-Gravity", "Creation-Creation",
             "Blizzard-Blizzard", "Shadow-Shadow"
         }
-        for _, v in ipairs(LocalPlayer.Backpack:GetChildren()) do
-            if string.find(v.Name, "Fruit") and IsSafeForTrevor(v.Name) then
-                fruitForTrevor = v
-                break
+        local function FindInBackpack(fName)
+            local short = string.match(fName, "^[^%-]+")
+            for _, v in ipairs(LocalPlayer.Backpack:GetChildren()) do
+                if v:GetAttribute("OriginalName") == fName or v.Name == short .. " Fruit" or v.Name == fName then
+                    return v
+                end
             end
+            return nil
+        end
+        for _, fName in ipairs(millionFruits) do
+            fruitForTrevor = FindInBackpack(fName)
+            if fruitForTrevor then break end
         end
         if not fruitForTrevor then
             for _, fName in ipairs(millionFruits) do
-                local ok = pcall(function() CommF_:InvokeServer("LoadFruit", fName) end)
-                if ok then
-                    for _, v in ipairs(LocalPlayer.Backpack:GetChildren()) do
-                        if string.find(v.Name, "Fruit") and IsSafeForTrevor(v.Name) then
-                            fruitForTrevor = v
-                            break
-                        end
-                    end
-                    if fruitForTrevor then break end
-                end
+                pcall(function() CommF_:InvokeServer("LoadFruit", fName) end)
+                task.wait(0.5)
+                fruitForTrevor = FindInBackpack(fName)
+                if fruitForTrevor then break end
             end
         end
         if not fruitForTrevor then
             getgenv().HoldFruitUntil = 0
+            getgenv().TrevorNext = tick() + 120
             SetStatus("Esperando fruta $1M+ para Trevor (farmeando)...")
             return false
         end
@@ -3607,6 +3682,7 @@ local function HandleSea2ToSea3()
         CommF_:InvokeServer("TalkTrevor", "2")
         CommF_:InvokeServer("TalkTrevor", "3")
         getgenv().HoldFruitUntil = 0
+        getgenv().TrevorNext = tick() + 60   -- si no la acepto, no entrar en bucle
         return true
     end
 
@@ -4223,8 +4299,8 @@ task.spawn(function()
         local sb = game:GetService("ReplicatedStorage"):FindFirstChild("__ServerBrowser")
         if sb then
             local cands, pending = {}, 0
-            for page = 1, 25 do
-                task.wait(0.15)   -- escalonado: no lanzar todas las consultas de golpe
+            for page = 1, 8 do
+                task.wait(0.5)   -- escalonado: no lanzar todas las consultas de golpe
                 pending += 1
                 task.spawn(function()
                     local ok, list = pcall(function() return sb:InvokeServer(page) end)
