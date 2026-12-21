@@ -2164,6 +2164,9 @@ local SKY_LOW        = Vector3.new(-4166.61, 1093.70, -347.16)
 local SKY_HIGH       = Vector3.new(-6023.58, 5469.72, 2203.31)
 -- Puerta/portal de BAJADA en Upper Skylands (posicion capturada en el juego)
 local SKY_DOWN_DOOR  = Vector3.new(-6021.53, 5469.23, 2214.81)
+-- Lugar EXACTO de farmeo de la mision de Royal Soldier (cielo alto): se va ahi y se espera ahi
+local SKY_FARM_SPOT  = Vector3.new(-7031.87, 5598.53, 964.99)
+local SKY_FARM_SPOTS = { ["Royal Soldier"] = SKY_FARM_SPOT }
 local SKY_HIGH_MIN_Y = 2200  -- Upper Skylands esta muy por encima de las nubes (Y~1092)
 -- Mobs que viven arriba (si ya estas arriba, no bajar)
 local UPPER_SKY_MOBS = { ["Shanda"] = true, ["Royal Squad"] = true, ["Royal Soldier"] = true }
@@ -2442,6 +2445,7 @@ function CheckLevel()
     if First_Sea or not cm then
         cm = FindMobCFrame(e.mon, cm) or cm
     end
+    if SKY_FARM_SPOTS[e.mon] then cm = CFrame.new(SKY_FARM_SPOTS[e.mon]) end   -- lugar exacto de farmeo
     if not cm then
         if SUBMERGED_MOBS[e.mon] then
             SetStatus("Viajando a Submerged Island...")
@@ -3544,6 +3548,7 @@ local function FarmCurrentQuest()
             end
         end
         if n > 0 then spawnCenter = center / n end
+        if SKY_FARM_SPOTS[Ms] then spawnCenter = SKY_FARM_SPOTS[Ms] end   -- lugar exacto de farmeo
     end
     local function InZone(pos)
         local dx, dz = pos.X - spawnCenter.X, pos.Z - spawnCenter.Z
@@ -3596,15 +3601,20 @@ local function FarmCurrentQuest()
             end
         end
         local me = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-        local ref = (Ms == "Royal Soldier" and CFrameQ) and CFrameQ.Position or spawnCenter
+        local ref = spawnCenter
         local dC = me and math.floor((Vector3.new(me.Position.X, 0, me.Position.Z) - Vector3.new(ref.X, 0, ref.Z)).Magnitude) or -1
         SetStatus(string.format("Esperando spawn de %s... (vivos: %d, en zona: %d, a %d studs del punto de espera)", tostring(Ms), alive, inZ, dC))
     end
     local waitCF = CFrame.new(spawnPos + Vector3.new(0, math.clamp(PosY, 5, 25), 0))
     -- Royal Soldier (cielo): espera junto al NPC que da la mision y se queda quieto ahi
     local holdStill = (Ms == "Royal Soldier")
-    if holdStill and CFrameQ then
-        waitCF = CFrame.new(CFrameQ.Position + Vector3.new(0, 3, 0))
+    if holdStill then
+        -- Espera en el lugar exacto de farmeo (si hay); si no, junto al NPC de la mision
+        if SKY_FARM_SPOTS[Ms] then
+            waitCF = CFrame.new(SKY_FARM_SPOTS[Ms])
+        elseif CFrameQ then
+            waitCF = CFrame.new(CFrameQ.Position + Vector3.new(0, 3, 0))
+        end
     end
     local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
     if not hrp then return end
