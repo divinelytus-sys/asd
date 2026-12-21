@@ -957,6 +957,8 @@ RunService.Stepped:Connect(function()
     pcall(function()
         local char = LocalPlayer.Character
         if not char then return end
+        -- En el suelo (GroundMode) se pausa el noclip para poder pisar de verdad
+        if getgenv().GroundMode and getgenv().GroundChar == char then return end
         if char ~= noclipChar or tick() - noclipT > 1 then
             noclipChar, noclipT = char, tick()
             noclipParts = {}
@@ -1184,6 +1186,7 @@ local function TweenTo(targetCFrame)
     local hrp = char and char:FindFirstChild("HumanoidRootPart")
     local hum = char and char:FindFirstChildOfClass("Humanoid")
     if not hrp then return end
+    getgenv().GroundMode = false   -- volar = noclip activo otra vez
     if hum and hum.Sit then hum.Sit = false end
     if ActiveTween then
         pcall(function() ActiveTween:Cancel() end)
@@ -1238,6 +1241,58 @@ local function TweenTo(targetCFrame)
     if hrp.Parent and hrp:FindFirstChild("BodyClip") then
         hrp.BodyClip:Destroy()
     end
+end
+
+-- Aterrizar: baja hasta tocar el suelo, quita el BodyClip y pausa el noclip.
+-- Devuelve true si quedo en el suelo. Si no hay suelo debajo (vacio/agua) no hace nada.
+local function IsGrounded()
+    return getgenv().GroundMode == true and getgenv().GroundChar == LocalPlayer.Character
+end
+
+local function LandOnGround(maxDrop)
+    local char = LocalPlayer.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if not hrp or not hum or hum.Health <= 0 then return false end
+    if IsGrounded() then return true end
+    maxDrop = maxDrop or 60
+    local ex = { char }
+    for _, n in ipairs({ "Enemies", "NPCs" }) do
+        local f = Workspace:FindFirstChild(n)
+        if f then ex[#ex + 1] = f end
+    end
+    local rp = RaycastParams.new()
+    rp.FilterType = Enum.RaycastFilterType.Exclude
+    rp.IgnoreWater = true
+    local hit
+    for _ = 1, 6 do
+        rp.FilterDescendantsInstances = ex
+        hit = Workspace:Raycast(hrp.Position, Vector3.new(0, -maxDrop, 0), rp)
+        if not hit then break end
+        if hit.Instance.CanCollide then break end
+        ex[#ex + 1] = hit.Instance   -- atravesable (sin colision): seguir buscando suelo
+        hit = nil
+    end
+    if not hit then
+        TPLog("SUELO | no hay suelo a <" .. maxDrop .. " studs bajo " .. V3(hrp.Position) .. " -> sigue volando")
+        return false
+    end
+    local stand = hit.Position + Vector3.new(0, hum.HipHeight + hrp.Size.Y / 2 + 0.3, 0)
+    if (hrp.Position - stand).Magnitude > 1.5 then
+        TweenTo(CFrame.new(stand) * (hrp.CFrame - hrp.CFrame.Position))
+    end
+    local h2 = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+    if not h2 or LocalPlayer.Character ~= char then return false end
+    local bc = h2:FindFirstChild("BodyClip")
+    if bc then bc:Destroy() end
+    getgenv().GroundMode, getgenv().GroundChar = true, char
+    h2.AssemblyLinearVelocity = Vector3.zero
+    local t0 = tick()
+    while IsActive() and tick() - t0 < 1.5 and hum.FloorMaterial == Enum.Material.Air do
+        task.wait(0.05)
+    end
+    TPLog("SUELO | aterrizo en " .. V3(h2.Position) .. " | piso=" .. tostring(hum.FloorMaterial))
+    return true
 end
 
 local function HasTool(name)
@@ -2094,6 +2149,8 @@ end
 --====================================================================
 local SKY_LOW        = Vector3.new(-4166.61, 1093.70, -347.16)
 local SKY_HIGH       = Vector3.new(-6023.58, 5469.72, 2203.31)
+-- Puerta/portal de BAJADA en Upper Skylands (posicion capturada en el juego)
+local SKY_DOWN_DOOR  = Vector3.new(-6021.53, 5469.23, 2214.81)
 local SKY_HIGH_MIN_Y = 2200  -- Upper Skylands esta muy por encima de las nubes (Y~1092)
 -- Mobs que viven arriba (si ya estas arriba, no bajar)
 local UPPER_SKY_MOBS = { ["Shanda"] = true, ["Royal Squad"] = true, ["Royal Soldier"] = true }
@@ -2120,10 +2177,23 @@ local function SkyPortal(dest, label, entryPos)
         local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
         if not hrp then return false end
         if (hrp.Position.Y >= SKY_HIGH_MIN_Y) == goingUp then return true end  -- ya estamos en el destino
-        if (hrp.Position - entryPos).Magnitude > 40 then
+        if (hrp.Position - entryPos).Magnitude > (goingUp and 40 or 4) then
             SetStatus("Cielo: yendo a la entrada (" .. tostring(label) .. ")...")
             TweenTo(CFrame.new(entryPos))
             task.wait(0.3)
+        end
+        if not goingUp then
+            -- Bajar: meterse DENTRO de la puerta (cruzarla) probando pequenos desplazamientos
+            for _, off in ipairs({ Vector3.new(0, 0, 0), Vector3.new(3, 0, 0), Vector3.new(-3, 0, 0),
+                                   Vector3.new(0, 0, 3), Vector3.new(0, 0, -3), Vector3.new(0, -3, 0),
+                                   Vector3.new(0, 3, 0), Vector3.new(6, 0, 6) }) do
+                local h = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+                if not h or h.Position.Y < SKY_HIGH_MIN_Y then break end
+                TweenTo(CFrame.new(entryPos + off))
+                task.wait(0.4)
+            end
+            local h2 = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+            if h2 and h2.Position.Y < SKY_HIGH_MIN_Y then return true end
         end
         SetStatus("Cielo: remote requestEntrance (" .. tostring(label) .. ") " .. attempt .. "/3")
         local ok, res = pcall(function() return CommF_:InvokeServer("requestEntrance", dest) end)
@@ -2142,7 +2212,7 @@ end
 
 -- Bajar del cielo alto: portal primero, vuelo recto como respaldo
 local function SkyDescend()
-    if SkyPortal(SKY_LOW, "bajar", SKY_HIGH) then return end
+    if SkyPortal(SKY_LOW, "bajar", SKY_DOWN_DOOR) then return end
     TweenTo(CFrame.new(SKY_LOW))
 end
 
@@ -2824,6 +2894,7 @@ local OrbitAngle, OrbitLastT = 0, tick()
 local function KillTargetMob(mob, requireQuestMon, raidMode, zoneCheck)
     if not mob or not mob:FindFirstChild("Humanoid") or not mob:FindFirstChild("HumanoidRootPart") then return end
     OrbitLastT = tick()
+    getgenv().GroundMode = false   -- hay mob: a volar de nuevo
 
     -- Posicion de farmeo: orbitando alrededor del mob (radio ORBIT_RADIUS_MIN..MAX) a la altura PosY (5-25).
     -- Con ORBIT_ENABLED = false vuelve a quedarse quieto encima (Quantum: +0.5 en Z).
@@ -3411,6 +3482,7 @@ local function FarmCurrentQuest()
             if h and (h.Position - CFrameQ.Position).Magnitude <= 15 then break end
             task.wait(0.2)
         end
+        LandOnGround(40)   -- pisar el suelo junto al NPC antes de pedir la mision
         task.wait(0.3)
         pcall(function() CommF_:InvokeServer("SetSpawnPoint") end)
         local okQ, resQ = pcall(function() return CommF_:InvokeServer("StartQuest", NameQuest, QuestLv) end)
@@ -3517,8 +3589,25 @@ local function FarmCurrentQuest()
     end
     local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
     if not hrp then return end
+    -- ¿Quedan mobs vivos a la vista? Entonces NO se baja: sigue volando hasta que no quede ninguno
+    local mobsNear = false
+    do
+        local me0 = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+        for _, mob in ipairs(Workspace.Enemies:GetChildren()) do
+            local h, r = mob:FindFirstChild("Humanoid"), mob:FindFirstChild("HumanoidRootPart")
+            if me0 and h and r and h.Health > 0 and IsTargetMobName(mob.Name, Ms)
+               and (r.Position - me0.Position).Magnitude < 250 then
+                mobsNear = true
+                break
+            end
+        end
+    end
     local needMove
-    if holdStill then
+    if IsGrounded() and not mobsNear then
+        -- Ya esta en el suelo esperando: solo se mueve si esta lejos del punto de espera (en horizontal)
+        local dx, dz = hrp.Position.X - waitCF.Position.X, hrp.Position.Z - waitCF.Position.Z
+        needMove = math.sqrt(dx * dx + dz * dz) > (holdStill and SKY_NPC_HOLD_RADIUS or 40)
+    elseif holdStill then
         -- Solo se queda quieto si YA esta cerca del NPC de la mision; si no, va una vez hasta el
         local dx, dz = hrp.Position.X - waitCF.Position.X, hrp.Position.Z - waitCF.Position.Z
         local near = math.sqrt(dx * dx + dz * dz) <= SKY_NPC_HOLD_RADIUS
@@ -3533,16 +3622,22 @@ local function FarmCurrentQuest()
     end
     hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
     if not hrp then return end
+    -- Sin mobs a la vista: bajar y esperar en el suelo. Con mobs: seguir flotando.
+    local landed = (not mobsNear) and LandOnGround(60)
+    hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+    if not hrp then return end
     local holdCF = hrp.CFrame
-    local bv = hrp:FindFirstChild("BodyClip")
-    if not bv then
-        bv = Instance.new("BodyVelocity")
-        bv.Name = "BodyClip"
-        bv.MaxForce = Vector3.new(1e9, 1e9, 1e9)
-        bv.Parent = hrp
+    if not landed then
+        local bv = hrp:FindFirstChild("BodyClip")
+        if not bv then
+            bv = Instance.new("BodyVelocity")
+            bv.Name = "BodyClip"
+            bv.MaxForce = Vector3.new(1e9, 1e9, 1e9)
+            bv.Parent = hrp
+        end
+        bv.Velocity = Vector3.zero
+        hrp.AssemblyLinearVelocity = Vector3.zero
     end
-    bv.Velocity = Vector3.zero
-    hrp.AssemblyLinearVelocity = Vector3.zero
 
     -- Espera activa (cada frame, sin pasar por el bucle principal). Cada 2 s se devuelve el control
     -- para que frutas, compras y cambios de nivel/mision se atiendan igual que antes.
