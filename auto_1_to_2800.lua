@@ -1502,7 +1502,7 @@ end
 local BringCache = {}
 local lastBringTick, lastSimTick = 0, 0
 
-local BRING_SPEED = 45   -- studs/s al acercar mobs; mas bajo = mas suave
+local BRING_SPEED = 90   -- studs/s al acercar mobs; mas bajo = mas suave
 local function QuantumBringEnemies(targetMob)
     pcall(function()
         local char = LocalPlayer.Character
@@ -1604,7 +1604,7 @@ A2800.Track(CollectionService:GetInstanceAddedSignal("QuantumBringTag"):Connect(
                     lastT = now
                     -- si el mob se atora, el guia no se le adelanta demasiado
                     local lead = point - mr.Position
-                    if lead.Magnitude > 8 then point = mr.Position + lead.Unit * 8 end
+                    if lead.Magnitude > 16 then point = mr.Position + lead.Unit * 16 end
                     bp.Position = point
                     far = 0
                 else
