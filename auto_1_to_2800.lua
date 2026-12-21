@@ -3469,7 +3469,9 @@ local function FarmCurrentQuest()
     end
 
     -- Estipular mision PRIMERO: no hacer nada hasta tener la mision activa
+    local justTookQuest = false
     if not HasQuestActive(NameMon) then
+        justTookQuest = true
         if QuestWindowTitle() then
             pcall(function() CommF_:InvokeServer("AbandonQuest") end)
             task.wait(0.3)
@@ -3519,6 +3521,12 @@ local function FarmCurrentQuest()
     end
 
     SetStatus("Farmeando " .. tostring(Ms) .. " (" .. tostring(NameQuest) .. ")")
+    if justTookQuest then
+        -- Mision recien tomada en el suelo: soltar el modo suelo y ir directo a los mobs (como antes)
+        getgenv().GroundMode = false
+        getgenv().MobAnchor, getgenv().SearchState = nil, nil   -- mision nueva: buscar los mobs de nuevo
+        TPLog("MISION | tomada, buscando los mobs de " .. tostring(Ms))
+    end
 
     -- Zona de farmeo (solo mobs del cielo alto): centro de los spawns del mob (o su posicion base)
     local zoneLimited = UPPER_SKY_MOBS[Ms] == true
@@ -3567,7 +3575,10 @@ local function FarmCurrentQuest()
         SetStatus("Atacando " .. tostring(found.Name))
         KillTargetMob(found, NameMon, nil, zoneCheck)
         local k = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-        if k then getgenv().LastKill = { mob = Ms, pos = k.Position } end
+        if k then
+            getgenv().LastKill = { mob = Ms, pos = k.Position }
+            getgenv().MobAnchor = { key = tostring(NameQuest) .. ":" .. tostring(QuestLv) .. ":" .. tostring(Ms), pos = k.Position }
+        end
         return
     end
 
@@ -3597,6 +3608,54 @@ local function FarmCurrentQuest()
     end
     local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
     if not hrp then return end
+
+    -- BUSQUEDA: sin mobs detectados todavia en esta mision se recorren los puntos de spawn conocidos
+    -- hasta ver uno. Al detectarlo y matarlo se guarda ese lugar (MobAnchor) y ya no se mueve de ahi
+    -- hasta la siguiente mision. (Royal Soldier espera junto al NPC, como antes.)
+    local questKey = tostring(NameQuest) .. ":" .. tostring(QuestLv) .. ":" .. tostring(Ms)
+    local anchor = nil
+    if not holdStill and getgenv().MobAnchor and getgenv().MobAnchor.key == questKey then
+        anchor = getgenv().MobAnchor.pos
+        waitCF = CFrame.new(anchor)
+    end
+    local searching = (not holdStill) and anchor == nil
+    if searching then
+        local pts = { spawnCenter }
+        local sf2 = Workspace:FindFirstChild("_WorldOrigin") and Workspace._WorldOrigin:FindFirstChild("EnemySpawns")
+        if sf2 then
+            for _, sp in ipairs(sf2:GetChildren()) do
+                if sp:IsA("BasePart") and IsTargetMobName(sp.Name, Ms)
+                   and (sp.Position - CFrameMon.Position).Magnitude <= 600 then
+                    local dup = false
+                    for _, q in ipairs(pts) do
+                        if (Vector3.new(q.X, 0, q.Z) - Vector3.new(sp.Position.X, 0, sp.Position.Z)).Magnitude < 40 then dup = true break end
+                    end
+                    if not dup then pts[#pts + 1] = sp.Position end
+                end
+            end
+        end
+        local st = getgenv().SearchState
+        if not st or st.key ~= questKey then
+            st = { key = questKey, idx = 1 }
+            getgenv().SearchState = st
+        end
+        if st.idx > #pts then st.idx = 1 end
+        local tgt = pts[st.idx]
+        local dxs, dzs = hrp.Position.X - tgt.X, hrp.Position.Z - tgt.Z
+        if math.sqrt(dxs * dxs + dzs * dzs) < 30 then
+            if st.arrived == st.idx then
+                -- ya se escaneo este punto sin ver mobs: siguiente
+                st.idx = st.idx % #pts + 1
+                st.arrived = nil
+                tgt = pts[st.idx]
+            else
+                st.arrived = st.idx
+            end
+        end
+        waitCF = CFrame.new(tgt + Vector3.new(0, math.clamp(PosY, 5, 25), 0))
+        SetStatus(string.format("Buscando %s (punto %d/%d)...", tostring(Ms), st.idx, #pts))
+    end
+
     -- ¿Quedan mobs vivos a la vista? Entonces NO se baja: sigue volando hasta que no quede ninguno
     local mobsNear = false
     do
@@ -3614,7 +3673,7 @@ local function FarmCurrentQuest()
     if IsGrounded() and not mobsNear then
         -- Ya esta en el suelo esperando: solo se mueve si esta lejos del punto de espera (en horizontal)
         local dx, dz = hrp.Position.X - waitCF.Position.X, hrp.Position.Z - waitCF.Position.Z
-        needMove = math.sqrt(dx * dx + dz * dz) > (holdStill and SKY_NPC_HOLD_RADIUS or 40)
+        needMove = math.sqrt(dx * dx + dz * dz) > (holdStill and SKY_NPC_HOLD_RADIUS or 15)
     elseif holdStill then
         -- Solo se queda quieto si YA esta cerca del NPC de la mision; si no, va una vez hasta el
         local dx, dz = hrp.Position.X - waitCF.Position.X, hrp.Position.Z - waitCF.Position.Z
@@ -3631,7 +3690,7 @@ local function FarmCurrentQuest()
     hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
     if not hrp then return end
     -- Sin mobs a la vista: bajar y esperar en el suelo. Con mobs: seguir flotando.
-    local landed = (not mobsNear) and LandOnGround(60)
+    local landed = (not mobsNear) and anchor ~= nil and LandOnGround(60)
     hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
     if not hrp then return end
     local holdCF = hrp.CFrame
@@ -3668,7 +3727,10 @@ local function FarmCurrentQuest()
             SetStatus("Atacando " .. tostring(m.Name))
             KillTargetMob(m, NameMon, nil, zoneCheck)
             local k = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-            if k then getgenv().LastKill = { mob = Ms, pos = k.Position } end
+            if k then
+            getgenv().LastKill = { mob = Ms, pos = k.Position }
+            getgenv().MobAnchor = { key = tostring(NameQuest) .. ":" .. tostring(QuestLv) .. ":" .. tostring(Ms), pos = k.Position }
+        end
             return
         end
         if tick() >= nextCheck then
@@ -3907,37 +3969,94 @@ task.spawn(function()
         return false
     end
 
+    -- Id de servidor de una entrada del navegador de servidores (la clave o info.JobId)
+    local function EntryId(k, info)
+        if type(k) == "string" and #k > 8 then return k end
+        if type(info) == "table" then return info.JobId or info.jobId or info.id or info.Id end
+        return nil
+    end
+
+    local function Shuffle(t)
+        for i = #t, 2, -1 do
+            local j = math.random(i)
+            t[i], t[j] = t[j], t[i]
+        end
+        return t
+    end
+
     local function Hop()
-        local tried = 0
+        local myJob = game.JobId
+        local TS = game:GetService("TeleportService")
+        local tried = {}
+        local function Go(jobId, how)
+            tried[jobId] = true
+            TPLog("HOP | " .. how .. " -> servidor " .. tostring(jobId) .. " (yo estoy en " .. tostring(myJob) .. ")")
+            if how == "navegador" then
+                local sb = game:GetService("ReplicatedStorage"):FindFirstChild("__ServerBrowser")
+                pcall(function() sb:InvokeServer("teleport", jobId) end)
+            else
+                pcall(function() TS:TeleportToPlaceInstance(game.PlaceId, jobId, me) end)
+            end
+            task.wait(10)   -- si sigue aqui, el teleport fallo: probar otro
+            return game.JobId ~= myJob
+        end
+
+        -- 1) Navegador de servidores del juego (siempre un servidor DISTINTO al actual)
         local sb = game:GetService("ReplicatedStorage"):FindFirstChild("__ServerBrowser")
         if sb then
-            for page = 1, 20 do
-                if not IsActive() or not MustLeave() then return end   -- ya no hace falta irse
+            local cands, logged = {}, false
+            for page = 1, 6 do
                 local ok, list = pcall(function() return sb:InvokeServer(page) end)
-                if ok and type(list) == "table" then
-                    for jobId, info in pairs(list) do
-                        if jobId ~= game.JobId and type(info) == "table" and (info.Count or 99) < 10 then
-                            tried += 1
-                            TPLog("HOP | teleport a servidor " .. tostring(jobId) .. " (jugadores=" .. tostring(info.Count) .. ")")
-                            pcall(function() sb:InvokeServer("teleport", jobId) end)
-                            task.wait(8) -- si el server fallo, prueba otro
-                            if not MustLeave() then return end
-                        end
+                if not (ok and type(list) == "table") then break end
+                for k, info in pairs(list) do
+                    if not logged then
+                        logged = true
+                        local keys = {}
+                        if type(info) == "table" then for kk in pairs(info) do keys[#keys + 1] = tostring(kk) end end
+                        TPLog("HOP | ejemplo de entrada: clave=" .. tostring(k) .. " campos=" .. table.concat(keys, ","))
                     end
-                else
-                    TPLog("HOP | ServerBrowser pagina " .. page .. " fallo: ok=" .. tostring(ok) .. " tipo=" .. typeof(list))
-                    break
+                    local id = EntryId(k, info)
+                    if id and id ~= myJob and type(info) == "table" and (info.Count or 99) < 10 then
+                        cands[#cands + 1] = id
+                    end
                 end
             end
+            Shuffle(cands)
+            for _, id in ipairs(cands) do
+                if not IsActive() or not MustLeave() then return end
+                if Go(id, "navegador") then return end
+            end
+            TPLog("HOP | navegador: " .. #cands .. " candidatos, ninguno funciono")
         else
             TPLog("HOP | no existe __ServerBrowser")
         end
-        -- Respaldo: si el navegador de servidores no sirvio, pedir otro servidor a Roblox
-        if tried == 0 and MustLeave() then
-            TPLog("HOP | respaldo: TeleportService:Teleport(PlaceId)")
-            pcall(function() game:GetService("TeleportService"):Teleport(game.PlaceId, me) end)
-            task.wait(15)
+
+        -- 2) Respaldo: lista publica de Roblox y TeleportToPlaceInstance a un servidor concreto y distinto
+        local okH, body = pcall(function()
+            return game:HttpGet("https://games.roblox.com/v1/games/" .. game.PlaceId .. "/servers/Public?sortOrder=Asc&limit=100")
+        end)
+        if okH and body then
+            local okJ, data = pcall(function() return game:GetService("HttpService"):JSONDecode(body) end)
+            if okJ and type(data) == "table" and type(data.data) == "table" then
+                local cands = {}
+                for _, sv in ipairs(data.data) do
+                    if sv.id and sv.id ~= myJob and not tried[sv.id] and (sv.playing or 99) < (sv.maxPlayers or 12) - 1 then
+                        cands[#cands + 1] = sv.id
+                    end
+                end
+                Shuffle(cands)
+                for i = 1, math.min(#cands, 8) do
+                    if not IsActive() or not MustLeave() then return end
+                    if Go(cands[i], "roblox") then return end
+                end
+            else
+                TPLog("HOP | respaldo: respuesta de Roblox no valida")
+            end
+        else
+            TPLog("HOP | respaldo: HttpGet fallo")
         end
+        TPLog("HOP | no encontre servidor distinto; reintento en 30 s")
+        task.wait(30)
     end
 
     local lastLog = 0
