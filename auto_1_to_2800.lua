@@ -62,7 +62,7 @@ local MAX_LEVEL       = 2800
 local ORBIT_ENABLED       = true
 local ORBIT_RADIUS_MIN    = 10    -- studs
 local ORBIT_RADIUS_MAX    = 20    -- studs
-local ORBIT_SPEED         = 0.7   -- rad/s (~9 s por vuelta completa); mas bajo = mas lento
+local ORBIT_SPEED         = 1     -- rad/s (~6.3 s por vuelta completa); mas bajo = mas lento
 local ORBIT_RADIUS_PERIOD = 12    -- s que tarda el radio en ir de MIN a MAX y volver
 
 --====================================================================
@@ -2146,195 +2146,18 @@ local function SkyDescend()
     TweenTo(CFrame.new(SKY_LOW))
 end
 
--- Puntos exactos donde pararse para romper las nubes (capturados con save_pos.lua)
-local CLOUD_SPOTS = {
-    Vector3.new(-4178.24, 1092.53, -380.12),
-    Vector3.new(-4191.88, 1092.53, -364.10),
-    Vector3.new(-4187.53, 1092.53, -372.11),
-    Vector3.new(-4202.27, 1092.53, -380.09),
-    Vector3.new(-4214.35, 1092.53, -387.00),
-    Vector3.new(-4214.73, 1092.53, -387.22),
-}
-local CLOUD_SPOT_RADIUS = 40   -- nubes a menos de X studs de cada punto se rompen desde ese punto
-local CLOUD_MAX_CLICKS  = 1    -- un solo ataque por zona
-
--- Nubes de Workspace.Map.Sky cercanas a un punto, de la mas cercana a la mas lejana
-local function GetCloudsNear(pos, done)
-    local list = {}
-    local map = Workspace:FindFirstChild("Map")
-    local sky = map and map:FindFirstChild("Sky")
-    if not sky then return list end
-    for _, v in ipairs(sky:GetDescendants()) do
-        if v:IsA("BasePart") and string.lower(v.Name) == "cloud" and not done[v]
-           and (v.Position - pos).Magnitude <= CLOUD_SPOT_RADIUS then
-            table.insert(list, v)
-        end
-    end
-    table.sort(list, function(a, b)
-        return (a.Position - pos).Magnitude < (b.Position - pos).Magnitude
-    end)
-    return list
-end
-
-local function CloudSnapshot(c) return { tr = c.Transparency, cc = c.CanCollide } end
-local function CloudBroken(c, snap)
-    if not c.Parent or not c:IsDescendantOf(Workspace) then return true end
-    if c.Transparency - snap.tr >= 0.3 then return true end
-    if snap.cc and not c.CanCollide then return true end
-    return false
-end
-
--- Golpe dirigido a una nube (ataque secundario usado en viajes o pruebas de cielo).
--- Apunta la camara y envia el clic izquierdo; los remotes son opcionales.
-local VirtualInputManager = game:GetService("VirtualInputManager")
-local CLOUD_STAND_DIST = 5
-local CLOUD_USE_REMOTE = false
-
-local function ClickCloud(cloud, combo, useClick)
-    local character = LocalPlayer.Character
-    local rootPart = character and character:FindFirstChild("HumanoidRootPart")
-    local camera = Workspace.CurrentCamera
-
-    if not rootPart or not camera or not cloud.Parent then
-        return
-    end
-
-    -- Mirar hacia la nube (solo rotacion, sin moverse)
-    local flatPosition = Vector3.new(
-        cloud.Position.X,
-        rootPart.Position.Y,
-        cloud.Position.Z
-    )
-
-    if (flatPosition - rootPart.Position).Magnitude > 0.5 then
-        rootPart.CFrame = CFrame.lookAt(rootPart.Position, flatPosition)
-    end
-
-    -- Camara apuntando a la nube
-    camera.CameraType = Enum.CameraType.Scriptable
-    camera.CFrame = CFrame.lookAt(
-        rootPart.Position + Vector3.new(0, 4, 0) - rootPart.CFrame.LookVector * 10,
-        cloud.Position
-    )
-
-    local viewportPoint, onScreen = camera:WorldToViewportPoint(cloud.Position)
-    local screenX = onScreen and viewportPoint.X or camera.ViewportSize.X / 2
-    local screenY = onScreen and viewportPoint.Y or camera.ViewportSize.Y / 2
-
-    if useClick then
-        -- Respaldo: clic real (este si hace animacion). Solo se usa si el remoto no rompio la nube
-        pcall(function()
-            VirtualInputManager:SendMouseButtonEvent(screenX, screenY, 0, true, game, 0)
-            task.wait(0.05)
-            VirtualInputManager:SendMouseButtonEvent(screenX, screenY, 0, false, game, 0)
-        end)
-        pcall(function()
-            local equippedTool = character:FindFirstChildOfClass("Tool")
-            if equippedTool then
-                equippedTool:Activate()
-            end
-        end)
-        return
-    end
-
-    -- Golpe por remoto (sin animacion), mismo metodo que el ataque a mobs
-    pcall(function()
-        AtkLoadRemotes()
-        if AtkRegAttack and AtkRegHit then
-            local token = tostring(LocalPlayer.UserId):sub(2, 4) .. tostring(coroutine.running()):sub(11, 15)
-            AtkRegAttack:FireServer(FastAttackDelay)
-            AtkRegHit:FireServer(cloud, { { cloud.Parent, cloud } }, nil, nil, token)
-        end
-    end)
-
-    if false then
-        pcall(function()
-            local modules = ReplicatedStorage:FindFirstChild("Modules")
-            local net = modules and modules:FindFirstChild("Net")
-            if not net then
-                return
-            end
-
-            local registerAttack = net:FindFirstChild("RE/RegisterAttack")
-            local registerHit = net:FindFirstChild("RE/RegisterHit")
-            if not registerAttack or not registerHit then
-                return
-            end
-
-            registerAttack:FireServer(combo == 4 and 1 or 0.5, combo)
-            registerHit:FireServer(cloud)
-        end)
-    end
-end
-
--- Se acerca a CLOUD_STAND_DIST studs de la nube antes de golpearla (cada vez que pasa a una nueva)
-local function StandNear(cloud, base)
-    local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-    if not hrp or not cloud.Parent then return end
-    local flatCloud = Vector3.new(cloud.Position.X, base.Y, cloud.Position.Z)
-    local dir = flatCloud - base
-    if dir.Magnitude > CLOUD_STAND_DIST then
-        -- Vuelo (tween), sin tp
-        TweenTo(CFrame.lookAt(flatCloud - dir.Unit * CLOUD_STAND_DIST, flatCloud))
-        hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-        if hrp then
-            local bv = hrp:FindFirstChild("BodyClip") or Instance.new("BodyVelocity")
-            bv.Name = "BodyClip"
-            bv.MaxForce = Vector3.new(1e9, 1e9, 1e9)
-            bv.Velocity = Vector3.zero
-            bv.Parent = hrp
-        end
-    end
-end
-
-local function RestoreCamera()
-    pcall(function() Workspace.CurrentCamera.CameraType = Enum.CameraType.Custom end)
-end
-
--- Rompe las nubes que tapan la subida: va a cada punto y golpea las que sigan puestas
-function BreakClouds()
-    local done = {}
-    local allBroken = true
-    for _, spot in ipairs(CLOUD_SPOTS) do
-        if not IsActive() then break end
-        for _, cloud in ipairs(GetCloudsNear(spot, done)) do
-            done[cloud] = true
-            if cloud.CanCollide and cloud.Transparency < 0.9 then
-                SetStatus("Cielo: rompiendo nubes...")
-                TweenTo(CFrame.new(spot))
-                StandNear(cloud, spot)
-                local char = LocalPlayer.Character
-                local hum = char and char:FindFirstChildOfClass("Humanoid")
-                if hum and not char:FindFirstChildOfClass("Tool") then
-                    for _, t in ipairs(LocalPlayer.Backpack:GetChildren()) do
-                        if t:IsA("Tool") and t.ToolTip == "Melee" then hum:EquipTool(t) break end
-                    end
-                end
-                local snap = CloudSnapshot(cloud)
-                for i = 1, 6 do
-                    if not IsActive() or CloudBroken(cloud, snap) then break end
-                    ClickCloud(cloud, i, i > 1) -- primero remoto, luego clic real
-                    task.wait(0.4)
-                end
-                -- Si tras los 6 intentos la nube sigue ahi, se anota el fallo
-                if IsActive() and not CloudBroken(cloud, snap) then
-                    allBroken = false
-                end
-            end
-        end
-    end
-    RestoreCamera()
-    return allBroken
-end
+-- Entrada del portal del cielo (punto desde donde se fuerza el remote requestEntrance).
+-- Ya NO se rompen nubes ni se hacen clics sobre ellas: se usa solo el portal y, si falla, vuelo directo.
+local SKY_PORTAL_ENTRY = Vector3.new(-4178.24, 1092.53, -380.12)
 
 local function IsInUpperSky()
     local h = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
     return h ~= nil and h.Position.Y >= SKY_HIGH_MIN_Y
 end
 
--- Respaldo: si no se pudieron romper las nubes (o el portal fallo), vuela directo a la zona alta
+-- Respaldo: si el portal falla, vuela directo a la zona alta
 local function FlyDirectToUpperSky()
-    SetStatus("Cielo: no se pudo por las nubes, volando directo a la zona alta...")
+    SetStatus("Cielo: portal fallo, volando directo a la zona alta...")
     TPLog("SKY | respaldo: vuelo directo a Upper Skylands")
     pcall(function() TweenTo(CFrame.new(SKY_HIGH)) end)
     return IsInUpperSky()
@@ -2360,13 +2183,12 @@ local function GoUpperSkyInner()
     SetStatus("Volando a la entrada del portal del cielo...")
     local t0 = tick()
     while IsActive() and tick() - t0 < 60 do
-        local clouds_ok = BreakClouds()
-        if SkyPortal(SKY_HIGH, "subir a Upper Skylands", CLOUD_SPOTS[1]) then
+        if SkyPortal(SKY_HIGH, "subir a Upper Skylands", SKY_PORTAL_ENTRY) then
             SetStatus("Ya subimos a Upper Skylands!")
             return true
         end
-        -- No se consiguio (nubes sin romper o portal fallido): volar directo a la zona
-        TPLog("SKY | portal fallo | nubes rotas=" .. tostring(clouds_ok) .. " -> vuelo directo")
+        -- Portal fallido: volar directo a la zona
+        TPLog("SKY | portal fallo -> vuelo directo")
         if FlyDirectToUpperSky() then
             SetStatus("Ya subimos a Upper Skylands (vuelo directo)!")
             return true
@@ -2376,7 +2198,7 @@ local function GoUpperSkyInner()
     return IsInUpperSky()
 end
 
--- Mientras sube por las nubes se ignora guardar/recoger frutas (rompia el golpe)
+-- Mientras sube al cielo se ignora guardar/recoger frutas
 local function GoUpperSky()
     local prevHold = getgenv().HoldFruitUntil
     getgenv().HoldFruitUntil = tick() + 600
