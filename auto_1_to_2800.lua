@@ -2777,6 +2777,117 @@ local function GoBuyMelee(m)
     getgenv().LastMeleeBuy = m.name .. " -> " .. tostring(FindMeleeTool(m) ~= nil)
 end
 
+
+--====================================================================
+-- ESENCIA DE FUEGO -> UZOTH (Sea 3)
+-- Apenas haya "Fire Essence" (Tool o inventario), vuela con Uzoth y se la entrega.
+--====================================================================
+local function FindFireEssence()
+    for _, c in ipairs({ LocalPlayer.Character, LocalPlayer.Backpack }) do
+        if c then
+            for _, t in ipairs(c:GetChildren()) do
+                if t:IsA("Tool") and string.find(string.lower(t.Name), "fire essence", 1, true) then
+                    return t
+                end
+            end
+        end
+    end
+    -- Respaldo: inventario del juego
+    local ok, inv = pcall(function() return CommF_:InvokeServer("getInventory") end)
+    if ok and type(inv) == "table" then
+        for _, it in pairs(inv) do
+            if type(it) == "table" and tostring(it.Name) == "Fire Essence" and (tonumber(it.Count) or 1) > 0 then
+                return true
+            end
+        end
+    end
+    return nil
+end
+
+local function FindUzoth()
+    local myHrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+    local best, bestD = nil, math.huge
+    for _, folder in ipairs({ Workspace:FindFirstChild("NPCs"), ReplicatedStorage:FindFirstChild("NPCs") }) do
+        if folder then
+            for _, n in ipairs(folder:GetChildren()) do
+                if n.Name == "Uzoth" then
+                    local part = n:FindFirstChild("HumanoidRootPart") or n.PrimaryPart or n:FindFirstChildWhichIsA("BasePart")
+                    if part then
+                        local d = myHrp and (part.Position - myHrp.Position).Magnitude or 0
+                        if d < bestD then best, bestD = part, d end
+                    end
+                end
+            end
+        end
+    end
+    return best
+end
+
+local function GiveFireEssence()
+    if not Third_Sea then return false end
+    if tick() < (getgenv().EssenceNext or 0) then return false end
+    local item = FindFireEssence()
+    if not item then return false end
+
+    getgenv().EssenceNext = tick() + 20   -- reintento cada 20 s si no se acepta
+    StopTween()
+    SetStatus("Tengo Fire Essence: yendo con Uzoth...")
+    TPLog("ESENCIA | Fire Essence detectada, yendo con Uzoth")
+
+    -- Volar a las posiciones conocidas de Uzoth hasta que cargue el NPC
+    local def = MeleeByName["Dragon Talon"]
+    local part = FindUzoth()
+    if not part then
+        for _, spot in ipairs((def and def.npcs) or { Vector3.new(5661.90, 1210.88, 863.18) }) do
+            TweenTo(CFrame.new(spot + Vector3.new(0, 3, 4)))
+            for _ = 1, 6 do
+                part = FindUzoth()
+                if part then break end
+                task.wait(0.5)
+            end
+            if part then break end
+        end
+    end
+    if not part then
+        TPLog("ESENCIA | no se encontro a Uzoth")
+        SetStatus("No encuentro a Uzoth, reintento pronto")
+        return true
+    end
+
+    local h = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+    if h and (h.Position - part.Position).Magnitude > 8 then
+        TweenTo(part.CFrame * CFrame.new(0, 4, 4))
+        h = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+    end
+    if not h or (h.Position - part.Position).Magnitude > 12 then return true end
+
+    -- Equipar la esencia si es Tool (algunos NPC la piden en la mano)
+    if typeof(item) == "Instance" then
+        pcall(function()
+            local hum = LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+            if hum then hum:EquipTool(item) end
+        end)
+        task.wait(0.3)
+    end
+
+    SetStatus("Entregando Fire Essence a Uzoth...")
+    for _, args in ipairs({ { "BuyDragonTalon", true }, { "BuyDragonTalon" } }) do
+        local ok, res = pcall(function() return CommF_:InvokeServer(unpack(args)) end)
+        TPLog("ESENCIA | " .. tostring(args[1]) .. " " .. tostring(args[2]) .. " ok=" .. tostring(ok) .. " res=" .. tostring(res))
+        task.wait(0.5)
+        if not FindFireEssence() then break end
+    end
+
+    if not FindFireEssence() then
+        SetStatus("Fire Essence entregada a Uzoth")
+        TPLog("ESENCIA | entregada")
+        getgenv().EssenceNext = tick() + 5
+    else
+        SetStatus("Uzoth no la acepto (ver TPLog), reintento en 20 s")
+    end
+    return true
+end
+
 -- Siguiente estilo del Sea actual que ya se puede comprar (nil si no hay)
 -- Regla: si tienes Combat, busca el primer estilo superior que puedas pagar;
 -- si ya tienes un estilo superior, NO cambia hasta que llegue a MELEE_TARGET (450)
@@ -3902,6 +4013,7 @@ task.spawn(function()
                     FarmCurrentQuest()
                 end
             elseif Third_Sea then
+                if GiveFireEssence() then return end
                 if MaybeBuyMelees() then return end
                 if lv < MAX_LEVEL then
                     FarmCurrentQuest()
