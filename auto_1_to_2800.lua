@@ -2253,7 +2253,7 @@ local function EnsureIsland(e)
             getgenv().LastPortalTry = tick()
             StopTween()
             -- Coordenadas exactas capturadas del juego (remote spy)
-            local entryPos = wantFishman and Vector3.new(3864.69, 6.74, -1926.21)
+            local entryPos = wantFishman and Vector3.new(4049.87, -4.15, -1818.27)
                                           or Vector3.new(61163.85, 11.68, 1819.78)
             local dest = wantFishman and Vector3.new(61163.85, 11.68, 1819.78)
                                       or Vector3.new(3864.69, 6.74, -1926.21)
@@ -2266,7 +2266,10 @@ local function EnsureIsland(e)
             for attempt = 1, 3 do
                 -- meterse DENTRO del portal (cruzarlo), no quedarse cerca
                 for _, off in ipairs({ Vector3.new(0, 0, 0), Vector3.new(4, 0, 0), Vector3.new(-4, 0, 0),
-                                       Vector3.new(0, 0, 4), Vector3.new(0, 0, -4), Vector3.new(0, -3, 0), Vector3.new(0, 0, 0) }) do
+                                       Vector3.new(0, 0, 4), Vector3.new(0, 0, -4), Vector3.new(0, -3, 0), Vector3.new(0, 0, 0),
+                                       -- un poco mas adentro, en la direccion en que se llega al portal
+                                       wantFishman and Vector3.new(9, 0, 5) or Vector3.new(0, 0, 0),
+                                       wantFishman and Vector3.new(17, 0, 10) or Vector3.new(0, 0, 0) }) do
                     local h = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
                     if not h or (h.Position.X > 50000) == wantFishman then break end
                     TweenTo(CFrame.new(entryPos + off))
