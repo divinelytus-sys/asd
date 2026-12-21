@@ -2227,7 +2227,7 @@ end
 
 -- Respaldo: si el portal falla, vuela directo a la zona alta
 local function FlyDirectToUpperSky()
-    SetStatus("Cielo: portal fallo, volando directo a la zona alta...")
+    SetStatus("Cielo: volando directo a la zona alta...")
     TPLog("SKY | respaldo: vuelo directo a Upper Skylands")
     pcall(function() TweenTo(CFrame.new(SKY_HIGH)) end)
     return IsInUpperSky()
@@ -2249,16 +2249,11 @@ local function GoUpperSkyInner()
         TPLog("SKY | ya estabamos arriba en Upper Skylands")
         return true
     end
-    -- Sin romper nubes: volar cerca de la entrada y forzar el remote del portal
-    SetStatus("Volando a la entrada del portal del cielo...")
+    -- Subir SIN portal: vuelo directo a Upper Skylands
+    SetStatus("Subiendo a Upper Skylands volando...")
     local t0 = tick()
     while IsActive() and tick() - t0 < 60 do
-        if SkyPortal(SKY_HIGH, "subir a Upper Skylands", SKY_PORTAL_ENTRY) then
-            SetStatus("Ya subimos a Upper Skylands!")
-            return true
-        end
-        -- Portal fallido: volar directo a la zona
-        TPLog("SKY | portal fallo -> vuelo directo")
+        TPLog("SKY | subiendo con vuelo directo (sin portal)")
         if FlyDirectToUpperSky() then
             SetStatus("Ya subimos a Upper Skylands (vuelo directo)!")
             return true
