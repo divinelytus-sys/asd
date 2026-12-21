@@ -1710,6 +1710,20 @@ task.spawn(function()
     end
 end)
 
+-- Sea 3: gacha del Death King (50 huesos por giro, por remoto, sin ir al NPC)
+task.spawn(function()
+    while IsActive() and task.wait(10) do
+        pcall(function()
+            if not Third_Sea then return end
+            local bones, _, left = CommF_:InvokeServer("Bones", "Check")
+            if (tonumber(bones) or 0) >= 50 and (tonumber(left) or 1) > 0 then
+                local res = CommF_:InvokeServer("Bones", "Buy", 1, 1)
+                TPLog("GACHA HUESOS | huesos=" .. tostring(bones) .. " | respuesta=" .. tostring(res))
+            end
+        end)
+    end
+end)
+
 -- Auto guardar frutas (bloque aparte: si falla la compra, esto sigue funcionando)
 task.spawn(function()
     local storeCooldown = {}
@@ -3472,6 +3486,8 @@ local function FarmCurrentQuest()
     if found then
         SetStatus("Atacando " .. tostring(found.Name))
         KillTargetMob(found, NameMon)
+        local k = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+        if k then getgenv().LastKill = { mob = Ms, pos = k.Position } end
         return
     end
 
@@ -3491,6 +3507,11 @@ local function FarmCurrentQuest()
     local spawnPos = (n > 0) and (center / n) or CFrameMon.Position
     SetStatus("Esperando spawn de " .. tostring(Ms) .. "...")
     local waitCF = CFrame.new(spawnPos + Vector3.new(0, math.clamp(PosY, 5, 25), 0))
+    -- Royal Soldier: esperar donde estaba el ultimo NPC, no en el centro de los spawns
+    local last = getgenv().LastKill
+    if Ms == "Royal Soldier" and last and last.mob == Ms and (last.pos - CFrameMon.Position).Magnitude <= 600 then
+        waitCF = CFrame.new(last.pos)
+    end
     local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
     if not hrp then return end
     if (hrp.Position - waitCF.Position).Magnitude > 10 then
@@ -3517,6 +3538,8 @@ local function FarmCurrentQuest()
         if m then
             SetStatus("Atacando " .. tostring(m.Name))
             KillTargetMob(m, NameMon)
+            local k = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+            if k then getgenv().LastKill = { mob = Ms, pos = k.Position } end
             return
         end
         if tick() >= nextCheck then
