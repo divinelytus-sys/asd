@@ -2258,12 +2258,22 @@ local function EnsureIsland(e)
             local dest = wantFishman and Vector3.new(61163.85, 11.68, 1819.78)
                                       or Vector3.new(3864.69, 6.74, -1926.21)
             SetStatus(wantFishman and "Yendo al portal de agua (Fishman)..." or "Yendo al portal de salida (Fishman)...")
-            if (hrp.Position - entryPos).Magnitude > 80 then
-                TweenTo(CFrame.new(entryPos + Vector3.new(0, 10, 0)))
+            if (hrp.Position - entryPos).Magnitude > 5 then
+                TweenTo(CFrame.new(entryPos))
                 task.wait(0.3)
             end
             SetStatus(wantFishman and "Entrando a Fishman Island..." or "Saliendo de Fishman Island...")
             for attempt = 1, 3 do
+                -- meterse DENTRO del portal (cruzarlo), no quedarse cerca
+                for _, off in ipairs({ Vector3.new(0, 0, 0), Vector3.new(4, 0, 0), Vector3.new(-4, 0, 0),
+                                       Vector3.new(0, 0, 4), Vector3.new(0, 0, -4), Vector3.new(0, -3, 0), Vector3.new(0, 0, 0) }) do
+                    local h = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+                    if not h or (h.Position.X > 50000) == wantFishman then break end
+                    TweenTo(CFrame.new(entryPos + off))
+                    task.wait(0.3)
+                end
+                local nowHrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+                if nowHrp and (nowHrp.Position.X > 50000) == wantFishman then break end
                 local ok, res = pcall(function() return CommF_:InvokeServer("requestEntrance", dest) end)
                 getgenv().LastPortal = tostring(ok) .. "/" .. tostring(res)
                 TPLog("PORTAL Fishman intento " .. attempt .. " | " .. (wantFishman and "entrar" or "salir") .. " | ok=" .. tostring(ok) .. " res=" .. tostring(res) .. " | from=" .. V3(hrp.Position))
@@ -2272,6 +2282,13 @@ local function EnsureIsland(e)
                 end, 3)
                 if arrived then break end
             end
+        end
+        -- Si el portal no funciono, NO volar directo: se reintenta en la siguiente vuelta
+        local h = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+        if not h or (h.Position.X > 50000) ~= wantFishman then
+            SetStatus("Esperando portal Fishman: " .. tostring(getgenv().LastPortal))
+            task.wait(1)
+            return
         end
     end
     -- Submerged Island: primero se entra con el NPC del submarino (remote), y SOLO cuando ya
