@@ -3616,3 +3616,64 @@ task.spawn(function()
         end
     end
 end)
+
+-- AUTO HOP: si dos cuentas tuyas caen en el mismo server, una se cambia
+task.spawn(function()
+    local FILE = "MisCuentas.txt"
+    local EXTRA = {}  -- si en celular no se detectan solas: { "Usuario1", "Usuario2" }
+    local Players = game:GetService("Players")
+    local me = Players.LocalPlayer
+
+    local function Mine()
+        local set = {}
+        for _, n in ipairs(EXTRA) do set[string.lower(n)] = true end
+        pcall(function()
+            if isfile(FILE) then
+                for n in string.gmatch(readfile(FILE), "[%w_]+") do set[string.lower(n)] = true end
+            end
+        end)
+        return set
+    end
+
+    -- se vuelve a anotar si otra cuenta sobrescribio el archivo
+    local function Register()
+        pcall(function()
+            if not Mine()[string.lower(me.Name)] or not isfile(FILE) or not string.find(readfile(FILE), me.Name, 1, true) then
+                local old = isfile(FILE) and readfile(FILE) or ""
+                writefile(FILE, old .. me.Name .. "\n")
+            end
+        end)
+    end
+
+    -- solo se va la cuenta que va despues en orden alfabetico; la otra se queda
+    local function MustLeave()
+        local set, myName = Mine(), string.lower(me.Name)
+        for _, p in ipairs(Players:GetPlayers()) do
+            local n = string.lower(p.Name)
+            if p ~= me and set[n] and n < myName then return true end
+        end
+        return false
+    end
+
+    local function Hop()
+        local sb = game:GetService("ReplicatedStorage"):FindFirstChild("__ServerBrowser")
+        if not sb then return end
+        for page = 1, 20 do
+            local ok, list = pcall(function() return sb:InvokeServer(page) end)
+            if ok and type(list) == "table" then
+                for jobId, info in pairs(list) do
+                    if jobId ~= game.JobId and type(info) == "table" and (info.Count or 99) < 10 then
+                        pcall(function() sb:InvokeServer("teleport", jobId) end)
+                        task.wait(8) -- si el server fallo, prueba otro
+                    end
+                end
+            end
+        end
+    end
+
+    while IsActive() do
+        Register()
+        if MustLeave() then Hop() end
+        task.wait(10)
+    end
+end)
