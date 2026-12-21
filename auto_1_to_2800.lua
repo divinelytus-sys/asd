@@ -3029,6 +3029,7 @@ local function InRaidNow()
 end
 
 local OrbitAngle, OrbitLastT = 0, tick()
+local STUCK_TIME = 8   -- segundos sin bajarle vida antes de cambiar de enemigo
 
 local function KillTargetMob(mob, requireQuestMon, raidMode, zoneCheck)
     if not mob or not mob:FindFirstChild("Humanoid") or not mob:FindFirstChild("HumanoidRootPart") then return end
@@ -3077,17 +3078,19 @@ local function KillTargetMob(mob, requireQuestMon, raidMode, zoneCheck)
         if raidMode then
             -- En raid nada interrumpe: ni frutas ni compras. Se refresca el bloqueo en cada vuelta.
             getgenv().RaidBusyUntil = tick() + 15
-            local hp = mob.Humanoid.Health
-            if hp ~= lastHp then
-                lastHp, lastHpChange = hp, tick()
-            elseif tick() - lastHpChange > 6 then
-                getgenv().RaidIgnore[mob] = tick() + 20   -- mob atascado/inalcanzable: pasar al siguiente
-                break
-            end
             if tick() >= nextRaidCheck then
                 nextRaidCheck = tick() + 1
                 if not InRaidNow() then break end
             end
+        end
+        -- Si no le baja la vida (no se puede atacar), se deja un rato y se va por otro
+        local hp = mob.Humanoid.Health
+        if hp < lastHp then
+            lastHp, lastHpChange = hp, tick()
+        elseif tick() - lastHpChange > (raidMode and 6 or STUCK_TIME) then
+            getgenv().RaidIgnore[mob] = tick() + 20
+            TPLog("ATAQUE | sin dano, cambiando de objetivo: " .. tostring(mob.Name))
+            break
         end
         if not raidMode and tick() >= nextFruitCheck then
             nextFruitCheck = tick() + 0.5
@@ -3711,6 +3714,8 @@ local function FarmCurrentQuest()
                 local d = myHrp and (r.Position - myHrp.Position).Magnitude or 0
                 -- Priorizar el mas cercano; a distancia similar, rematar al que tenga menos vida
                 local score = d + (h.Health / math.max(h.MaxHealth, 1)) * 20
+                -- Los marcados como "sin dano" solo se eligen si no queda otro
+                if (getgenv().RaidIgnore[mob] or 0) > tick() then score += 1e9 end
                 if score < bestScore then
                     bestScore, best = score, mob
                 end
