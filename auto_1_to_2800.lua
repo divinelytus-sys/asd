@@ -97,45 +97,13 @@ repeat task.wait() until LocalPlayer.PlayerGui:FindFirstChild("Main")
 repeat task.wait() until LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
 
 --====================================================================
--- REGISTRO DE REMOTES (para saber cual dispara el "Security kick")
--- Guarda las ultimas llamadas del script en Auto2800/Remotes_<cuenta>.txt (con la posicion).
--- Tras un kick, la ULTIMA linea de ese archivo es la sospechosa.
--- No usa hooks: solo anota las llamadas que hace este mismo script.
+-- REMOTES con limite de tiempo
 --====================================================================
 do
-    local lp = game:GetService("Players").LocalPlayer
-    local file = A2800.Path("Remotes_" .. string.gsub(lp.Name, "[^%w_%-]", "_") .. ".txt")
-    local ring, seen = {}, {}
-    local function fmt(v, depth)
-        if type(v) == "table" and (depth or 0) < 1 then
-            local t = {}
-            for k, x in pairs(v) do t[#t + 1] = tostring(k) .. "=" .. fmt(x, 1) end
-            return "{" .. table.concat(t, ",") .. "}"
-        end
-        return tostring(v)
-    end
-    function A2800.RLog(name, method, ...)
-        if getgenv().LOGS ~= true then return end   -- apagado: no formatea ni escribe
-        local args = table.pack(...)
-        pcall(function()
-            local parts = {}
-            for i = 1, args.n do parts[i] = fmt(args[i]) end
-            local call = name .. ":" .. method .. "(" .. table.concat(parts, ", ") .. ")"
-            -- misma llamada repetida en menos de 60 s: no se anota (para no llenar el archivo)
-            if seen[call] and os.time() - seen[call] < 60 then return end
-            seen[call] = os.time()
-            local hrp = lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
-            local pos = hrp and string.format("(%d,%d,%d)", hrp.Position.X, hrp.Position.Y, hrp.Position.Z) or "?"
-            ring[#ring + 1] = os.date("%H:%M:%S") .. " | " .. call .. " | pos=" .. pos
-            if #ring > 60 then table.remove(ring, 1) end
-            if writefile then writefile(file, table.concat(ring, "\n") .. "\n") end
-        end)
-    end
     function A2800.Wrap(remote, name)
         return {
             Real = remote,
             InvokeServer = function(_, ...)
-                A2800.RLog(name, "InvokeServer", ...)
                 local args = table.pack(...)
                 local out
                 task.spawn(function()
@@ -147,7 +115,7 @@ do
                 if not out[1] then error(out[2], 0) end
                 return table.unpack(out, 2, out.n)
             end,
-            FireServer   = function(_, ...) A2800.RLog(name, "FireServer", ...)   return remote:FireServer(...) end,
+            FireServer   = function(_, ...) return remote:FireServer(...) end,
         }
     end
 end
@@ -324,32 +292,9 @@ local CurrentStatusText = "Iniciando automatizacion..."
 local UnlockedSoru  = false
 local UnlockedGeppo = false
 
--- Historial de acciones (se muestra en el panel expandido)
-getgenv().StatusLog = {}
-
--- Errores a archivo (Auto2800_Errores_<cuenta>.txt) para poder depurar
-local ERR_FILE = A2800.Path("Auto2800_Errores_" .. string.gsub(LocalPlayer.Name, "[^%w_%-]", "_") .. ".txt")
-A2800.Migrate(ERR_FILE)
-local function LogError(msg)
-    pcall(function()
-        if not writefile then return end
-        local line = os.date("%Y-%m-%d %H:%M:%S") .. " | " .. tostring(msg) .. "\n"
-        if appendfile and isfile and isfile(ERR_FILE) then
-            appendfile(ERR_FILE, line)
-        else
-            writefile(ERR_FILE, line)
-        end
-    end)
-end
-
 local function SetStatus(txt)
     txt = tostring(txt)
     CurrentStatusText = txt
-    if string.sub(txt, 1, 3) == "ERR" then LogError(txt) end
-    local log = getgenv().StatusLog
-    if log[#log] and log[#log].text == txt then return end
-    table.insert(log, { time = os.date("%H:%M:%S"), text = txt })
-    if #log > 14 then table.remove(log, 1) end
 end
 
 local function HasDoubleXP()
@@ -502,7 +447,6 @@ task.spawn(function()
         if getgenv().LastFruitPick then
             add(col(C_DIM, "Ultima recogida: ") .. col(C_TXT, esc(getgenv().LastFruitPick)))
         end
-        add(col(C_DIM, "Registro: ") .. col(C_TXT, esc(getgenv().FruitLogFile or "-")))
         add("")
 
         -- ESTILOS DE COMBATE
@@ -528,17 +472,6 @@ task.spawn(function()
         add(col(C_DIM, "2x EXP: ") .. col(HasDoubleXP() and C_OK or C_TXT, HasDoubleXP() and "activo" or "inactivo"))
         add(col(C_DIM, "Stats: ") .. col(C_TXT, "2 Melee : 1 Defense"))
         add("")
-
-        -- HISTORIAL
-        add(head("HISTORIAL"))
-        local log = getgenv().StatusLog or {}
-        if #log == 0 then
-            add(col(C_DIM, "(vacio)"))
-        else
-            for i = #log, math.max(1, #log - 9), -1 do
-                add(col(C_DIM, log[i].time .. "  ") .. col(C_TXT, esc(log[i].text)))
-            end
-        end
 
         return table.concat(out, "\n")
     end
@@ -981,7 +914,6 @@ task.spawn(function()
         task.wait(0.25)
     end
   end)
-  if not uiOk then LogError('ERR panel: ' .. tostring(uiErr)) end
 end)
 
 --====================================================================
@@ -1067,7 +999,7 @@ task.spawn(function()
     end
 end)
 
--- (El canje de codigos 2x EXP esta mas abajo, despues de TPLog)
+-- (El canje de codigos 2x EXP esta mas abajo, despues)
 
 --====================================================================
 -- 3. UTILIDADES QUANTUM: ANTI-AFK, NOCLIP, TWEEN, BRING, FAST ATTACK
@@ -1142,58 +1074,6 @@ local function StopTween()
 end
 
 --====================================================================
--- LOG DE TELEPORTS / VIAJES  ->  TPLog_<cuenta>.txt
--- Registra origen, destino, distancia, tiempo estimado vs real, mision y estado.
--- getgenv().TPSummary() imprime/guarda el resumen por mision (tiempo total de viaje).
---====================================================================
-local TP_LOG_FILE = A2800.Path("TPLog_" .. string.gsub(LocalPlayer.Name, "[^%w_%-]", "_") .. ".txt")
-A2800.Migrate(TP_LOG_FILE)
-local TP_LOG_MIN  = 100          -- solo registra tweens de >= 100 studs (0 = todos)
-local TPStats     = {}
-
-local function TPLog(msg)
-    pcall(function()
-        if not writefile then return end
-        local m = tostring(msg)
-        -- sin LOGS solo se guardan latidos (mem/fps) y desconexiones
-        if getgenv().LOGS ~= true and not (m:find("^LATIDO") or m:find("^DESCONEXION") or m:find("^HOP")) then return end
-        local line = os.date("%H:%M:%S") .. " | " .. tostring(msg) .. "\n"
-        if appendfile and isfile and isfile(TP_LOG_FILE) then
-            appendfile(TP_LOG_FILE, line)
-        else
-            writefile(TP_LOG_FILE, line)
-        end
-    end)
-end
-
-local function TPStat(key, dist, secs)
-    local s = TPStats[key]
-    if not s then
-        s = { n = 0, dist = 0, secs = 0, maxSecs = 0 }
-        TPStats[key] = s
-    end
-    s.n += 1
-    s.dist += dist
-    s.secs += secs
-    if secs > s.maxSecs then s.maxSecs = secs end
-end
-
-getgenv().TPSummary = function()
-    local rows = {}
-    for k, s in pairs(TPStats) do table.insert(rows, { k = k, s = s }) end
-    table.sort(rows, function(a, b) return a.s.secs > b.s.secs end)
-    TPLog("===== RESUMEN (ordenado por tiempo total de viaje) =====")
-    for _, r in ipairs(rows) do
-        local line = string.format("%s | viajes=%d | dist=%.0f | tiempo=%.1fs | max=%.1fs | prom=%.1fs",
-            r.k, r.s.n, r.s.dist, r.s.secs, r.s.maxSecs, r.s.secs / r.s.n)
-        print(line)
-        TPLog(line)
-    end
-end
-
-local function V3(v) return string.format("(%.0f,%.0f,%.0f)", v.X, v.Y, v.Z) end
-
---====================================================================
 -- 2b. CODIGOS 2x EXP (pool unico) + REGISTRO DE TIEMPOS POR SEA
 --====================================================================
 local SAFE_NAME = string.gsub(LocalPlayer.Name, "[^%w_%-]", "_")
@@ -1226,7 +1106,6 @@ local function RedeemExpCode(code)
         if redeem then return redeem:InvokeServer(code) end
         return CommF_:InvokeServer("EnterCode", code)
     end)
-    TPLog("2xEXP | codigo " .. code .. " | ok=" .. tostring(ok) .. " | respuesta=" .. tostring(res))
     if not ok or res == false then return false end
     if type(res) == "string" then
         local s = string.lower(res)
@@ -1282,34 +1161,6 @@ task.spawn(function()
     end
 end)
 
--- Tiempos por hito (TiempoSeas_<cuenta>.txt): para saber si cumples 4 h Sea 1 / 5-8 h Sea 2 / <16 h total
-local TIME_FILE = A2800.Path("TiempoSeas_" .. SAFE_NAME .. ".txt")
-A2800.Migrate(TIME_FILE)
-local StartEpoch
-pcall(function()
-    if isfile and readfile and isfile(TIME_FILE) then
-        StartEpoch = tonumber(string.match(readfile(TIME_FILE), "START=(%d+)"))
-    end
-    if not StartEpoch then
-        StartEpoch = os.time()
-        if writefile then writefile(TIME_FILE, "START=" .. StartEpoch .. "\n") end
-    end
-end)
-StartEpoch = StartEpoch or os.time()
-
-local MilestoneDone = {}
-local function Milestone(tag)
-    if MilestoneDone[tag] then return end
-    MilestoneDone[tag] = true
-    pcall(function()
-        if not (writefile and readfile and isfile) then return end
-        local txt = isfile(TIME_FILE) and readfile(TIME_FILE) or ""
-        if string.find(txt, tag, 1, true) then return end
-        local el = os.time() - StartEpoch
-        writefile(TIME_FILE, txt .. string.format("[+%02d:%02d:%02d] %s\n", el // 3600, (el % 3600) // 60, el % 60, tag))
-    end)
-end
-
 -- Al reaparecer: cortar cualquier vuelo viejo, releer la mision de inmediato y soltar bloqueos de raid
 A2800.Track(LocalPlayer.CharacterAdded:Connect(function()
     pcall(function()
@@ -1347,7 +1198,6 @@ function A2800.Shortcut(hrp, goal)
     end
     if not best or (hrp.Position - best).Magnitude <= 300 then return end
     A2800.PortalT = tick()
-    TPLog("PORTAL Quantum -> " .. V3(best))
     pcall(function() CommF_:InvokeServer("requestEntrance", best) end)
     task.wait(0.1)
     if hrp.Parent then hrp.CFrame = hrp.CFrame + Vector3.new(0, 20, 0) end
@@ -1426,14 +1276,6 @@ local function TweenTo(targetCFrame)
         task.wait()
     end
     if ActiveTween == move or ActiveTween == nil then getgenv().IslandFlight = false end
-    if dist >= TP_LOG_MIN then
-        local real = tick() - t0
-        local key = tostring(NameQuest or "?") .. " / " .. tostring(Ms or "?")
-        TPLog(string.format("TWEEN %s | %s | quest=%s | dist=%.0f | est=%.1fs | real=%.1fs | %s -> %s | lv=%s",
-            tostring(state):gsub("Enum.PlaybackState.", ""), tostring(CurrentStatusText), key, dist, est, real,
-            V3(fromPos), V3(targetCFrame.Position), tostring(LocalPlayer.Data.Level.Value)))
-        if state == Enum.PlaybackState.Completed then TPStat(key, dist, real) end
-    end
     if hrp.Parent and hrp:FindFirstChild("BodyClip") then
         hrp.BodyClip:Destroy()
     end
@@ -1470,7 +1312,6 @@ local function LandOnGround(maxDrop)
         hit = nil
     end
     if not hit then
-        TPLog("SUELO | no hay suelo a <" .. maxDrop .. " studs bajo " .. V3(hrp.Position) .. " -> sigue volando")
         return false
     end
     local stand = hit.Position + Vector3.new(0, hum.HipHeight + hrp.Size.Y / 2 + 0.3, 0)
@@ -1487,7 +1328,6 @@ local function LandOnGround(maxDrop)
     while IsActive() and tick() - t0 < 1.5 and hum.FloorMaterial == Enum.Material.Air do
         task.wait(0.05)
     end
-    TPLog("SUELO | aterrizo en " .. V3(h2.Position) .. " | piso=" .. tostring(hum.FloorMaterial))
     return true
 end
 
@@ -1909,15 +1749,6 @@ pcall(function()
     end
 end)
 
--- Diagnostico de ataque: dice por que NO se pego (max 1 linea cada 10 s por motivo)
-local AtkWarnT = {}
-local function AtkWhy(key, msg)
-    if tick() - (AtkWarnT[key] or 0) < 10 then return end
-    AtkWarnT[key] = tick()
-    local h = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-    TPLog("ATAQUE | " .. msg .. " | pos=" .. (h and V3(h.Position) or "?") .. " | suelo=" .. tostring(getgenv().GroundMode))
-end
-
 local function QuantumFastAttack(primaryMob, attackInterval)
     local ok, err = pcall(function()
         local char = LocalPlayer.Character
@@ -1925,8 +1756,8 @@ local function QuantumFastAttack(primaryMob, attackInterval)
         local hum = char and char:FindFirstChildOfClass("Humanoid")
         local tool = char and char:FindFirstChildOfClass("Tool")
         if not hrp then return end
-        if not tool then AtkWhy("notool", "sin arma equipada") return end
-        if not ATK_TOOLTIPS[tool.ToolTip] then AtkWhy("tip", "arma con ToolTip no valido: " .. tostring(tool.Name) .. "/" .. tostring(tool.ToolTip)) return end
+        if not tool then return end
+        if not ATK_TOOLTIPS[tool.ToolTip] then return end
 
         AtkLoadRemotes()
 
@@ -1955,21 +1786,14 @@ local function QuantumFastAttack(primaryMob, attackInterval)
             table.insert(hitTargets, { cands[i][1], cands[i][2] })
         end
 
-        if #hitTargets == 0 then
-            AtkWhy("notarget", "ningun mob vivo a <= " .. ATK_RANGE .. " studs (mob objetivo: " .. tostring(primaryMob and primaryMob.Name) .. ")")
-        end
         if #hitTargets > 0 then
             if AtkRegAttack and AtkRegHit then
                 AtkRegAttack:FireServer(attackInterval)
                 local token = tostring(LocalPlayer.UserId):sub(2, 4) .. tostring(coroutine.running()):sub(11, 15)
                 AtkRegHit:FireServer(hitTargets[1][2], hitTargets, nil, nil, token)
-            elseif tick() - (getgenv().LastAtkWarn or 0) > 30 then
-                getgenv().LastAtkWarn = tick()
-                TPLog("ATAQUE | faltan remotes: RegisterAttack=" .. tostring(AtkRegAttack ~= nil) .. " RegisterHit=" .. tostring(AtkRegHit ~= nil))
             end
         end
     end)
-    if not ok then AtkWhy("error", tostring(err)) end
 end
 
 task.spawn(function()
@@ -2084,7 +1908,7 @@ local function LoadLastFruitRoll()
     pcall(function()
         if isfile and readfile and isfile(FRUIT_LOG_FILE) then
             for line in string.gmatch(readfile(FRUIT_LOG_FILE), "[^\r\n]+") do
-                local epoch = tonumber(string.match(line, "|%s*(%d+)%s*|"))
+                local epoch = tonumber(string.match(line, "|%s*(%d+)%s*|") or line)
                 if epoch and epoch > last then last = epoch end
             end
         end
@@ -2092,22 +1916,14 @@ local function LoadLastFruitRoll()
     return last
 end
 
-local function LogFruitRoll(result)
-    local now = os.time()
-    local line = string.format("%s | %d | %s\n", os.date("%Y-%m-%d %H:%M:%S", now), now, tostring(result))
+local function SaveFruitRoll()
     pcall(function()
-        if not writefile then return end
-        if appendfile and isfile and isfile(FRUIT_LOG_FILE) then
-            appendfile(FRUIT_LOG_FILE, line)
-        else
-            writefile(FRUIT_LOG_FILE, line)
-        end
+        if writefile then writefile(FRUIT_LOG_FILE, tostring(getgenv().LastFruitRollTime)) end
     end)
 end
 
 getgenv().LastFruitRollTime = LoadLastFruitRoll()
 getgenv().FruitRollWait = FRUIT_ROLL_WAIT
-getgenv().FruitLogFile = FRUIT_LOG_FILE
 
 -- Fruta aleatoria (RF/GachaNetworkRF, caja "ZiolesGacha").
 -- Un solo intento cada 2h: la hora se guarda ANTES de llamar al remote, asi no se repite
@@ -2135,13 +1951,12 @@ task.spawn(function()
             end
 
             getgenv().LastFruitRollTime = os.time()
-            LogFruitRoll("Intento")
+            SaveFruitRoll()
             result = "esperando Check"
 
             -- hilo aparte: si InvokeServer se cuelga, este bucle sigue vivo
             task.spawn(function()
                 local ok, err = pcall(function()
-                    A2800.RLog("GachaNetworkRF", "InvokeServer", { SpokeNPC = "Blox Fruit Gacha", Context = "Check", BoxName = "ZiolesGacha" })
                     local chk = rf:InvokeServer({ SpokeNPC = "Blox Fruit Gacha", Context = "Check", BoxName = "ZiolesGacha" })
                     if type(chk) ~= "table" then
                         result = "Check=" .. tostring(chk)
@@ -2152,14 +1967,12 @@ task.spawn(function()
                         result = "no se pudo (dinero o cooldown)"
                         return
                     end
-                    A2800.RLog("GachaNetworkRF", "InvokeServer", { Context = "Purchase", BoxName = "ZiolesGacha" })
                     result = "esperando Compra"
                     local r1 = rf:InvokeServer({ Context = "Purchase", BoxName = "ZiolesGacha" })
                     result = "Compra=" .. tostring(r1)
                     SetStatus("Fruta: compra enviada")
                 end)
                 if not ok then result = "error: " .. tostring(err) end
-                TPLog("FRUTA | " .. result)
             end)
         end)
 
@@ -2184,7 +1997,6 @@ task.spawn(function()
             local bones, _, left = CommF_:InvokeServer("Bones", "Check")
             if (tonumber(bones) or 0) >= 50 and (tonumber(left) or 1) > 0 then
                 local res = CommF_:InvokeServer("Bones", "Buy", 1, 1)
-                TPLog("GACHA HUESOS | huesos=" .. tostring(bones) .. " | respuesta=" .. tostring(res))
             end
         end)
     end
@@ -2219,7 +2031,6 @@ task.spawn(function()
                                     end)
                                 end
                                 getgenv().LastStore = key .. " => " .. tostring(ok) .. "/" .. tostring(res)
-                                TPLog("GUARDAR FRUTA | " .. getgenv().LastStore .. " | estado=" .. tostring(CurrentStatusText))
                                 task.wait(0.3)
                                 if not child:IsDescendantOf(game) or child.Parent == nil or res == true then
                                     storeCooldown[key] = nil
@@ -2233,33 +2044,6 @@ task.spawn(function()
                 end
             end
         end)
-    end
-end)
-
--- DIAGNOSTICO: registra el mensaje de desconexion/kick y, cada 20 s, lo que estaba haciendo.
--- Si te saca del juego, abre TPLog_<cuenta>.txt: las ultimas lineas dicen que pasaba justo antes.
-task.spawn(function()
-    local function Ctx()
-        local h = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-        return string.format("estado=%s | pos=%s | tienda=%s | ruleta=%s",
-            tostring(CurrentStatusText), h and V3(h.Position) or "?",
-            tostring(getgenv().LastStore), tostring(getgenv().LastFruitRoll))
-    end
-    pcall(function()
-        game:GetService("GuiService").ErrorMessageChanged:Connect(function(msg)
-            if msg and msg ~= "" then TPLog("DESCONEXION | mensaje=" .. tostring(msg) .. " | " .. Ctx()) end
-        end)
-    end)
-    pcall(function()
-        LocalPlayer.OnTeleport:Connect(function(st)
-            TPLog("TELEPORT | estado=" .. tostring(st) .. " | " .. Ctx())
-        end)
-    end)
-    while IsActive() and task.wait(20) do
-        local mem, fps = "?", "?"
-        pcall(function() mem = string.format("%dMB", game:GetService("Stats"):GetTotalMemoryUsageMb()) end)
-        pcall(function() fps = string.format("%d", workspace:GetRealPhysicsFPS()) end)
-        TPLog("LATIDO | mem=" .. mem .. " fps=" .. fps .. " | " .. Ctx())
     end
 end)
 
@@ -2447,12 +2231,6 @@ local function GetQuestNPCCFrame(questName, hintCF)
         -- piso (ej. NPC de abajo dando misiones de arriba): se descarta y se usan las coordenadas guardadas.
         if best and (math.abs(best.Position.Y - hintCF.Position.Y) > 300
            or (best.Position - hintCF.Position).Magnitude > 1000) then
-            local key = tostring(questName) .. tostring(math.floor(best.Position.Y))
-            if getgenv().LastNPCReject ~= key then
-                getgenv().LastNPCReject = key
-                TPLog(string.format("QUESTNPC rechazado %s | juego=%s | esperado=%s | candidatos=%d",
-                    tostring(questName), V3(best.Position), V3(hintCF.Position), #cands))
-            end
             return nil
         end
         return best
@@ -2505,11 +2283,6 @@ local function FindQuestNPCByName(questName, hintCF, minY)
             local d = (c.Position - hintCF.Position).Magnitude
             if d < bestD then best, bestD = c, d end
         end
-    end
-    local key = tostring(questName) .. V3(best.Position)
-    if getgenv().LastNPCByName ~= key then
-        getgenv().LastNPCByName = key
-        TPLog(string.format("QUESTNPC por nombre | %s | %s | candidatos=%d", npcName, V3(best.Position), #cands))
     end
     return best
 end
@@ -2595,7 +2368,6 @@ local function SkyPortal(dest, label, entryPos)
         end
         SetStatus("Cielo: remote requestEntrance (" .. tostring(label) .. ") " .. attempt .. "/3")
         local ok, res = pcall(function() return CommF_:InvokeServer("requestEntrance", dest) end)
-        TPLog("PORTAL Sky intento " .. attempt .. " | " .. tostring(label) .. " | ok=" .. tostring(ok) .. " res=" .. tostring(res))
         local t0 = tick()
         while IsActive() and tick() - t0 < 4 do
             local h = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
@@ -2604,7 +2376,6 @@ local function SkyPortal(dest, label, entryPos)
         end
     end
     if not goingUp then SkyPortalOffUntil = tick() + 60 end  -- al bajar hay respaldo (vuelo recto); al subir se reintenta
-    TPLog("PORTAL Sky fallo 3 veces | " .. tostring(label))
     return false
 end
 
@@ -2626,7 +2397,6 @@ end
 -- Respaldo: si el portal falla, vuela directo a la zona alta
 local function FlyDirectToUpperSky()
     SetStatus("Cielo: volando directo a la zona alta...")
-    TPLog("SKY | respaldo: vuelo directo a Upper Skylands")
     pcall(function() TweenTo(CFrame.new(SKY_HIGH)) end)
     return IsInUpperSky()
 end
@@ -2644,13 +2414,11 @@ local GetMeleeStyle
 
 local function GoUpperSkyInner()
     if IsInUpperSky() then
-        TPLog("SKY | ya estabamos arriba en Upper Skylands")
         return true
     end
     SetStatus("Subiendo a Upper Skylands volando...")
     local t0 = tick()
     while IsActive() and tick() - t0 < 60 do
-        TPLog("SKY | subiendo con vuelo directo (sin portal)")
         if FlyDirectToUpperSky() then
             SetStatus("Ya subimos a Upper Skylands (vuelo directo)!")
             return true
@@ -2735,7 +2503,6 @@ local function EnsureIsland(e)
                 if nowHrp and (nowHrp.Position.X > 50000) == wantFishman then break end
                 local ok, res = pcall(function() return CommF_:InvokeServer("requestEntrance", dest) end)
                 getgenv().LastPortal = tostring(ok) .. "/" .. tostring(res)
-                TPLog("PORTAL Fishman intento " .. attempt .. " | " .. (wantFishman and "entrar" or "salir") .. " | ok=" .. tostring(ok) .. " res=" .. tostring(res) .. " | from=" .. V3(hrp.Position))
                 local arrived = WaitForZoneChange(function(pos)
                     return (pos.X > 50000) == wantFishman
                 end, 3)
@@ -2779,7 +2546,6 @@ local function EnsureIsland(e)
                     TweenTo(CFrame.new(subSpot + Vector3.new(0, 3, 0)))
                     task.wait(0.5)
                 end
-                TPLog("PORTAL Submerged | intento " .. attempt .. " | remote TravelToSubmergedIsland | mob=" .. tostring(e.mon) .. " | from=" .. V3(hrp.Position))
                 SetStatus("Submerged: viajando en submarino (intento " .. attempt .. "/3)...")
                 pcall(function()
                     local net = ReplicatedStorage:WaitForChild("Modules"):WaitForChild("Net")
@@ -3036,7 +2802,6 @@ local function GoBuyMelee(m)
     if not hrp then return end
     StopTween()
     SetStatus("Comprando estilo: " .. m.name)
-    TPLog("MELEE | yendo a comprar " .. m.name .. " | sea=" .. tostring(m.sea))
     getgenv().LastMeleeBuy = m.name .. " -> en camino"
 
     -- Cielo superior (Sea 1): bajar volando recto (portal con respaldo de vuelo recto)
@@ -3061,7 +2826,6 @@ local function GoBuyMelee(m)
                 task.wait(0.3)
             end
             local ok, res = pcall(function() return CommF_:InvokeServer("requestEntrance", dest) end)
-            TPLog("PORTAL Melee intento " .. attempt .. " | " .. m.name .. " | ok=" .. tostring(ok) .. " res=" .. tostring(res))
             task.wait(1)
             h = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
             if h then
@@ -3077,7 +2841,6 @@ local function GoBuyMelee(m)
     if m.fishman and not inFishman then
         local entered = UsePortal(fishOut, fishDest, true)
         if not entered then
-            TPLog("MELEE | " .. m.name .. " | no se pudo entrar por el portal de agua; abortando para no volar 60k studs")
             SetStatus("No se pudo entrar al portal de Fishman Island")
             return
         end
@@ -3122,7 +2885,6 @@ local function GoBuyMelee(m)
         if not IsActive() then return end
         local part = FindNpcPart()
         local h = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-        TPLog("MELEE | " .. m.name .. " | NPC " .. tostring(npcName) .. (part and (" a " .. string.format("%.0f", h and (h.Position - part.Position).Magnitude or -1) .. " studs") or " no encontrado"))
         if part and h then
             if (h.Position - part.Position).Magnitude > 8 then
                 TweenTo(part.CFrame * CFrame.new(0, 4, 4))
@@ -3131,7 +2893,6 @@ local function GoBuyMelee(m)
             if h and (h.Position - part.Position).Magnitude <= 10 then
                 for _, args in ipairs(m.buy) do
                     local ok, res = pcall(function() return CommF_:InvokeServer(unpack(args)) end)
-                    TPLog("MELEE | " .. m.name .. " | " .. tostring(args[1]) .. " ok=" .. tostring(ok) .. " res=" .. tostring(res))
                     task.wait(0.3)
                 end
                 bought = true
@@ -3139,9 +2900,6 @@ local function GoBuyMelee(m)
             end
         end
         task.wait(0.5)
-    end
-    if not bought then
-        TPLog("MELEE | " .. m.name .. " | no se encontro/alcanzo al NPC '" .. tostring(npcName) .. "'; no se compra")
     end
 
     if m.fishman then UsePortal(fishDest, fishOut, false) end
@@ -3206,7 +2964,6 @@ local function GiveFireEssence()
     getgenv().EssenceNext = tick() + 20   -- reintento cada 20 s si no se acepta
     StopTween()
     SetStatus("Tengo Fire Essence: yendo con Uzoth...")
-    TPLog("ESENCIA | Fire Essence detectada, yendo con Uzoth")
 
     -- Volar a las posiciones conocidas de Uzoth hasta que cargue el NPC
     local def = MeleeByName["Dragon Talon"]
@@ -3223,7 +2980,6 @@ local function GiveFireEssence()
         end
     end
     if not part then
-        TPLog("ESENCIA | no se encontro a Uzoth")
         SetStatus("No encuentro a Uzoth, reintento pronto")
         return true
     end
@@ -3247,17 +3003,15 @@ local function GiveFireEssence()
     SetStatus("Entregando Fire Essence a Uzoth...")
     for _, args in ipairs({ { "BuyDragonTalon", true }, { "BuyDragonTalon" } }) do
         local ok, res = pcall(function() return CommF_:InvokeServer(unpack(args)) end)
-        TPLog("ESENCIA | " .. tostring(args[1]) .. " " .. tostring(args[2]) .. " ok=" .. tostring(ok) .. " res=" .. tostring(res))
         task.wait(0.5)
         if not FindFireEssence(true) then break end
     end
 
     if not FindFireEssence(true) then
         SetStatus("Fire Essence entregada a Uzoth")
-        TPLog("ESENCIA | entregada")
         getgenv().EssenceNext = tick() + 5
     else
-        SetStatus("Uzoth no la acepto (ver TPLog), reintento en 20 s")
+        SetStatus("Uzoth no la acepto reintento en 20 s")
     end
     return true
 end
@@ -3308,7 +3062,6 @@ local function MaybeBuyMelees()
     if not m then
         if tick() - (getgenv().LastMeleeInfoLog or 0) > 60 then
             getgenv().LastMeleeInfoLog = tick()
-            TPLog("MELEE | sin compra: " .. tostring(getgenv().MeleeBuyInfo))
         end
         return false
     end
@@ -3447,7 +3200,6 @@ local function KillTargetMob(mob, requireQuestMon, raidMode, zoneCheck)
             lastHp, lastHpChange = hp, tick()
         elseif tick() - lastHpChange > (raidMode and 6 or STUCK_TIME) then
             getgenv().RaidIgnore[mob] = tick() + 20
-            TPLog("ATAQUE | sin dano, cambiando de objetivo: " .. tostring(mob.Name))
             break
         end
         if not raidMode and tick() >= nextFruitCheck then
@@ -3459,7 +3211,6 @@ local function KillTargetMob(mob, requireQuestMon, raidMode, zoneCheck)
         if zoneCheck then
             local zr = mob:FindFirstChild("HumanoidRootPart")
             if not zr or not zoneCheck(zr.Position) then
-                TPLog("ZONA | mob fuera de zona, se abandona: " .. tostring(mob.Name))
                 break
             end
         end
@@ -3530,7 +3281,6 @@ local function HandleSea1ToSea2()
     -- Paso 4/4: Boss derrotado -> viajar a Sea 2
     if progress.KilledIceBoss then
         SetStatus("Sea 2 [4/4]: Viajando a Second Sea...")
-        TPLog("SEA2 | Paso 4/4: invocando TravelDressrosa")
         pcall(function() CommF_:InvokeServer("TravelDressrosa") end)
         task.wait(3)
         return
@@ -3555,7 +3305,6 @@ local function HandleSea1ToSea2()
             end
             SetStatus("Sea 2 [1/4]: Pidiendo llave al Detective...")
             local okD, resD = pcall(function() return CommF_:InvokeServer("DressrosaQuestProgress", "Detective") end)
-            TPLog("SEA2 | Paso 1/4 Detective ok=" .. tostring(okD) .. " res=" .. tostring(resD) .. " hasKey=" .. tostring(HasTool("Key")))
             task.wait(0.5)
         else
             -- Paso 2/4: Ir a la puerta de hielo en Frozen Village y abrirla con la llave equipada
@@ -3587,7 +3336,6 @@ local function HandleSea1ToSea2()
                     task.wait(0.2)
                 end
             end
-            TPLog("SEA2 | Paso 2/4 puerta=" .. tostring(door ~= nil) .. " abierta=" .. tostring(door ~= nil and not door.CanCollide) .. " llave=" .. tostring(HasTool("Key")))
             task.wait(0.5)
         end
         return
@@ -3696,7 +3444,6 @@ local function RunRaid()
             end
             idleSince = idleSince or tick()
             if tick() - idleSince > 40 then
-                TPLog("RAID | 40 s sin mobs ni isla: salgo del bucle de raid")
                 break
             end
             task.wait(0.2)
@@ -3729,8 +3476,6 @@ local function BuyRaidChip(goToScientist)
     end
     local okC, resC = A2800.Invoke(CommF_, 8, "RaidsNpc", "Check")
     local okS, resS = A2800.Invoke(CommF_, 8, "RaidsNpc", "Select", CFG.RAID_NAME)
-    TPLog("RAID | compra chip " .. (goToScientist and "(cerca del NPC)" or "(desde lejos)")
-        .. " | check=" .. tostring(resC) .. " select=" .. tostring(resS))
     task.wait(1)
     return HasTool("Special Microchip") and true or false
 end
@@ -3761,19 +3506,16 @@ local function DoRaidStep()
                 local t0 = tick()
                 repeat task.wait(0.25) until InRaidNow() or tick() - t0 > 4
                 if InRaidNow() then
-                    TPLog("RAID | iniciada desde lejos")
                     StopTween()
                     getgenv().RaidFarPress = 0
                     return true
                 end
                 getgenv().RaidFarPress = (getgenv().RaidFarPress or 0) + 1
-                TPLog("RAID | el boton no arranco desde lejos (fallo " .. getgenv().RaidFarPress .. ")")
             end
             SetStatus("Flame Raid: yendo al boton...")
             TweenTo(btn.CFrame * CFrame.new(0, 4, 8))
             pcall(fireclickdetector, btn.ClickDetector)
             getgenv().RaidStartWaitUntil = tick() + 10
-            TPLog("RAID | boton presionado de cerca")
         else
             -- El boton no esta cargado (streaming): acercarse a la zona
             SetStatus("Flame Raid: yendo a la zona del boton...")
@@ -3957,7 +3699,6 @@ local function InvokeT(timeout, ...)
     local t0 = tick()
     while not done and tick() - t0 < timeout do task.wait(0.05) end
     if not done then
-        TPLog("TIMEOUT | el servidor no contesto a " .. tostring(args[1]) .. " en " .. timeout .. " s | estado=" .. tostring(CurrentStatusText))
         return false, "timeout"
     end
     return ok, res
@@ -3988,10 +3729,6 @@ local function FarmCurrentQuest()
         SetStatus("Tomando mision: " .. tostring(NameQuest) .. "...")
         do
             local hrpQ = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-            TPLog(string.format("QUEST %s(%s) mob=%s | lv=%s | NPC=%s | MOB=%s | NPC->MOB=%.0f studs | jugador->NPC=%.0f studs",
-                tostring(NameQuest), tostring(QuestLv), tostring(Ms), tostring(LocalPlayer.Data.Level.Value),
-                V3(CFrameQ.Position), V3(CFrameMon.Position), (CFrameQ.Position - CFrameMon.Position).Magnitude,
-                hrpQ and (hrpQ.Position - CFrameQ.Position).Magnitude or -1))
         end
         local npcPos = CFrameQ.Position + Vector3.new(0, 3, 0)
         for _ = 1, 3 do
@@ -4004,7 +3741,6 @@ local function FarmCurrentQuest()
         task.wait(0.3)
         InvokeT(5, "SetSpawnPoint")
         local okQ, resQ = InvokeT(8, "StartQuest", NameQuest, QuestLv)
-        TPLog("STARTQUEST " .. tostring(NameQuest) .. ":" .. tostring(QuestLv) .. " ok=" .. tostring(okQ) .. " res=" .. tostring(resQ))
         getgenv().TakenQuestKey = tostring(NameQuest) .. ":" .. tostring(QuestLv)
         getgenv().QuestCacheT = 0
         task.wait(0.3)
@@ -4033,7 +3769,6 @@ local function FarmCurrentQuest()
         -- Mision recien tomada en el suelo: soltar el modo suelo y ir directo a los mobs (como antes)
         getgenv().GroundMode = false
         getgenv().MobAnchor, getgenv().SearchState = nil, nil   -- mision nueva: buscar los mobs de nuevo
-        TPLog("MISION | tomada, buscando los mobs de " .. tostring(Ms))
     end
 
     -- Zona de farmeo (solo mobs del cielo alto): centro de los spawns del mob (o su posicion base)
@@ -4197,7 +3932,6 @@ local function FarmCurrentQuest()
         local near = math.sqrt(dx * dx + dz * dz) <= SKY_NPC_HOLD_RADIUS
                      and math.abs(hrp.Position.Y - waitCF.Position.Y) <= 30
         needMove = not near
-        if needMove then TPLog("ESPERA | Royal Soldier: yendo al NPC de la mision a esperar") end
     else
         needMove = (hrp.Position - waitCF.Position).Magnitude > 10
     end
@@ -4293,7 +4027,6 @@ local function CollectSpawnedFruit()
                 if hrp and (hrp.Position.X > 50000) == fruitInFishman then break end
             end
             if not hrp or (hrp.Position.X > 50000) ~= fruitInFishman then
-                TPLog("FRUTA | no se pudo cruzar el portal de Fishman; no vuelo manualmente")
                 return false
             end
         end
@@ -4308,7 +4041,6 @@ local function CollectSpawnedFruit()
             if fruitUp then
                 -- Ignorar frutas de Upper Skylands mientras no tengamos mision arriba
                 FruitTries[fruit] = 4
-                TPLog("FRUTA | ignorada en Upper Skylands (sin mision arriba): " .. tostring(fruit.Name))
                 return false
             else
                 StopTween()
@@ -4316,7 +4048,6 @@ local function CollectSpawnedFruit()
                 SkyDescend()
                 hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
                 if not hrp or hrp.Position.Y >= SKY_HIGH_MIN_Y then
-                    TPLog("FRUTA | no se pudo bajar de Upper Skylands")
                     return false
                 end
             end
@@ -4357,12 +4088,6 @@ task.spawn(function()
 
             local lv    = LocalPlayer.Data.Level.Value
             local frags = LocalPlayer.Data.Fragments.Value
-
-            -- Hitos de tiempo (TiempoSeas_<cuenta>.txt)
-            Milestone(First_Sea and "Sea 1 (en curso)" or (Second_Sea and "Llego a Sea 2" or "Llego a Sea 3"))
-            for _, mark in ipairs({ 700, 1200, 1500, 2000, 2500, MAX_LEVEL }) do
-                if lv >= mark then Milestone("Lv " .. mark) end
-            end
 
             if First_Sea then
                 -- 2. Estilos de pelea apenas tengas dinero (si es Combat inicial) o maestria >= 450
@@ -4514,7 +4239,6 @@ task.spawn(function()
         tried[jobId] = tick()
         failed, failMsg = false, nil
         ClearError()
-        TPLog("HOP | " .. how .. " -> servidor " .. tostring(jobId))
         task.spawn(function()   -- en otro hilo: si el juego no responde, no se traba el hop
             local ok, err = pcall(function()
                 if how == "navegador" then
@@ -4528,7 +4252,6 @@ task.spawn(function()
         local t0 = tick()
         while not failed and tick() - t0 < 20 do task.wait(0.25) end
         -- si seguimos aqui, fallo: limpiar el aviso y dar tiempo a que Roblox libere el teleport
-        TPLog("HOP | fallo: " .. (failMsg or "sin respuesta en 20 s"))
         ClearError()
         task.wait((failMsg and string.find(failMsg, "IsTeleporting")) and 15 or 3)
         return false
@@ -4565,10 +4288,8 @@ task.spawn(function()
                 end
                 if #cands >= 15 then break end
             end
-            TPLog("HOP | navegador: " .. #cands .. " candidatos (recibidos " .. got .. ")")
             if TryList(cands, "navegador") then return end
         else
-            TPLog("HOP | no existe __ServerBrowser")
         end
 
         -- 2) Respaldo: lista publica de Roblox (hasta 3 paginas)
@@ -4579,7 +4300,6 @@ task.spawn(function()
             end)
             local okJ, data = pcall(function() return game:GetService("HttpService"):JSONDecode(body) end)
             if not (okJ and type(data) == "table" and type(data.data) == "table") then
-                TPLog("HOP | respaldo: la lista de Roblox no respondio")
                 break
             end
             for _, sv in ipairs(data.data) do
@@ -4591,9 +4311,7 @@ task.spawn(function()
             if #cands >= 15 or type(data.nextPageCursor) ~= "string" then break end
             cursor = "&cursor=" .. data.nextPageCursor
         end
-        TPLog("HOP | roblox: " .. #cands .. " candidatos (recibidos " .. total .. ")")
         if TryList(cands, "roblox") then return end
-        TPLog("HOP | ningun servidor funciono; reintento en 30 s")
         task.wait(30)
     end
 
@@ -4611,16 +4329,13 @@ task.spawn(function()
             for _, p in ipairs(Players:GetPlayers()) do
                 if table.find(names, string.lower(p.Name)) then here[#here + 1] = p.Name end
             end
-            TPLog("HOP | yo=" .. me.Name .. " | en este server: " .. table.concat(here, ", ") .. " | registradas: " .. table.concat(names, ", ") .. " | debo irme=" .. tostring(leave))
         end
         -- Margen anti-crash: no saltar recien llegado (el cliente aun carga) ni a la vez que las otras cuentas
         if leave then
             local HOP_GRACE = 12   -- segundos minimos en el servidor antes de poder saltar
             if tick() - HopStart < HOP_GRACE or not game:IsLoaded() or not (me.Character and me.Character:FindFirstChild("HumanoidRootPart")) then
-                TPLog("HOP | esperando para saltar | en server=" .. math.floor(tick() - HopStart) .. "s | cargado=" .. tostring(game:IsLoaded()) .. " | personaje=" .. tostring(me.Character ~= nil))
                 leave = false
             else
-                TPLog("HOP | otra cuenta aqui, salto en unos segundos | sea place=" .. game.PlaceId)
                 task.wait(math.random(1, 3))   -- escalonar: cada cuenta salta en un momento distinto
                 leave = IsActive() and MustLeave()
             end
@@ -4659,7 +4374,6 @@ task.spawn(function()
                     local sent, res = pcall(function()
                         return remote:InvokeServer("Escape from Alcatraz", "Provoke", "Raft")
                     end)
-                    print("[Prision] hablar:", sent, res, seen or "(sin texto)")
                 end
             end
         end
