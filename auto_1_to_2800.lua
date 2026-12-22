@@ -241,7 +241,7 @@ end)
 --====================================================================
 -- 0.1 GRAFICOS AL MINIMO (sin texturas, materiales planos, sin particulas/sombras/ropa)
 --====================================================================
-local LOW_GFX    = true    -- false = desactiva todo este bloque
+local LOW_GFX    = false   -- false = desactiva todo este bloque
 local DISABLE_3D = getgenv().DISABLE_3D == true   -- se cambia desde el loader: true = pantalla sin 3D
 
 local KILL_CLASSES = { Decal = true, Texture = true, SurfaceAppearance = true,
@@ -1072,6 +1072,8 @@ A2800.Track(RunService.Stepped:Connect(function()
     pcall(function()
         local char = LocalPlayer.Character
         if not char then return end
+        local root = char:FindFirstChild("HumanoidRootPart")
+        if not root or not root:FindFirstChild("BodyClip") then return end
         -- En el suelo (GroundMode) se pausa el noclip para poder pisar de verdad
         if getgenv().GroundMode and getgenv().GroundChar == char then return end
         if char ~= noclipChar or tick() - noclipT > 1 then
@@ -1302,6 +1304,35 @@ A2800.Track(LocalPlayer.CharacterAdded:Connect(function()
 end))
 
 local SpeedIdx = 0
+A2800.Portals = {
+    [1] = { Vector3.new(-7894.62, 5545.49, -380.25), Vector3.new(-4607.82, 872.54, -1667.56),
+            Vector3.new(61163.85, 11.76, 1819.78), Vector3.new(3876.28, 35.11, -1939.32) },
+    [2] = { Vector3.new(-288.46, 306.13, 598), Vector3.new(2284.91, 15.15, 905.48),
+            Vector3.new(923.21, 126.98, 32852.83), Vector3.new(-6508.56, 89.03, -132.84) },
+    [3] = { Vector3.new(-5058, 314, -3170), Vector3.new(-12463, 374, -7550),
+            Vector3.new(5670, 1020, -340), Vector3.new(28286, 14897, 103) },
+}
+A2800.PortalT = 0
+
+-- Como Quantum: si un portal queda mas cerca del destino que tu, lo usa antes de volar
+function A2800.Shortcut(hrp, goal)
+    if tick() - A2800.PortalT < 5 then return end
+    local best, bestD = nil, (goal - hrp.Position).Magnitude
+    for _, p in ipairs(A2800.Portals[DetectSea()] or {}) do
+        -- al cielo alto se sube volando: ningun portal de subida
+        local sube = DetectSea() == 1 and p.Y >= 2200 and hrp.Position.Y < 2200
+        local d = sube and math.huge or (p - goal).Magnitude
+        if d < bestD then best, bestD = p, d end
+    end
+    if not best or (hrp.Position - best).Magnitude <= 300 then return end
+    A2800.PortalT = tick()
+    TPLog("PORTAL Quantum -> " .. V3(best))
+    pcall(function() CommF_:InvokeServer("requestEntrance", best) end)
+    task.wait(0.1)
+    if hrp.Parent then hrp.CFrame = hrp.CFrame + Vector3.new(0, 20, 0) end
+    task.wait(0.5)
+end
+
 local function TweenTo(targetCFrame)
     local char = LocalPlayer.Character
     local hrp = char and char:FindFirstChild("HumanoidRootPart")
@@ -1313,6 +1344,8 @@ local function TweenTo(targetCFrame)
         pcall(function() ActiveTween:Cancel() end)
         ActiveTween = nil
     end
+    A2800.Shortcut(hrp, targetCFrame.Position)
+    if not hrp.Parent then return end
     local dist = (hrp.Position - targetCFrame.Position).Magnitude
     if dist < 1 then return end
     if not hrp:FindFirstChild("BodyClip") then
@@ -1325,32 +1358,32 @@ local function TweenTo(targetCFrame)
     SpeedIdx = SpeedIdx % #CFG.SPEEDS + 1
     local speed = CFG.SPEEDS[SpeedIdx]
     local est = dist / speed
-    local info = TweenInfo.new(est, Enum.EasingStyle.Linear, Enum.EasingDirection.Out)
     local fromPos = hrp.Position
+    local startCF = hrp.CFrame
     local t0 = tick()
-    local tw = TweenService:Create(hrp, info, { CFrame = targetCFrame })
-    ActiveTween = tw
-    tw:Play()
-    -- Esperar el final del vuelo, pero cortarlo al instante si el personaje muere o reaparece
-    -- (antes se quedaba esperando el trayecto completo aunque ya estuviera muerto)
-    local state = Enum.PlaybackState.Completed
-    local finished = false
-    local conn = tw.Completed:Connect(function(s)
-        state = s
-        finished = true
-    end)
+    -- Movimiento de Quantum: CFrame:Lerp cuadro a cuadro
+    local move = { stop = false }
+    function move:Cancel() self.stop = true end
+    ActiveTween = move
+    local state = Enum.PlaybackState.Cancelled
+    local travelled, last = 0, tick()
     local deadline = t0 + est + 2
-    while not finished do
-        task.wait()
+    while not move.stop and tick() < deadline do
         local cur = LocalPlayer.Character
         local curHum = cur and cur:FindFirstChildOfClass("Humanoid")
-        if cur ~= char or not curHum or curHum.Health <= 0 or not hrp.Parent or tick() > deadline then
-            pcall(function() tw:Cancel() end)
-            state = Enum.PlaybackState.Cancelled
+        if cur ~= char or not curHum or curHum.Health <= 0 or not hrp.Parent then break end
+        local now = tick()
+        travelled += speed * (now - last)
+        last = now
+        local alpha = math.clamp(travelled / dist, 0, 1)
+        hrp.CFrame = startCF:Lerp(targetCFrame, alpha)
+        if alpha >= 1 or (targetCFrame.Position - hrp.Position).Magnitude <= 10 then
+            hrp.CFrame = targetCFrame
+            state = Enum.PlaybackState.Completed
             break
         end
+        task.wait()
     end
-    conn:Disconnect()
     if dist >= TP_LOG_MIN then
         local real = tick() - t0
         local key = tostring(NameQuest or "?") .. " / " .. tostring(Ms or "?")
@@ -3041,8 +3074,7 @@ local function GoUpperSkyInner()
         TPLog("SKY | ya estabamos arriba en Upper Skylands")
         return true
     end
-    -- Primero el portal del juego; el vuelo largo queda solo de respaldo
-    if SkyPortal(SKY_HIGH, "subir", SKY_PORTAL_ENTRY) then return true end
+    -- Siempre volando, sin portal
     SetStatus("Subiendo a Upper Skylands volando...")
     local t0 = tick()
     while IsActive() and tick() - t0 < 60 do
