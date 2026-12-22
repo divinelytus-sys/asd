@@ -157,8 +157,8 @@ local CommE_ = A2800.Wrap(ReplicatedStorage:WaitForChild("Remotes"):WaitForChild
 
 -- Configuracion interna automatica
 local TweenSpeedMin   = 150
-local TweenSpeedMax   = 180
-local TweenSpeed      = 165   -- vuelo recto siempre entre 150 y 180 studs/s
+local TweenSpeedMax   = 170
+local TweenSpeed      = 170
 local PosY            = 18    -- altura sobre el mob (Quantum: 18, limitado a 5-25)
 local BringRadius     = 250   -- radio de bring (Quantum: 250)
 local ATTACK_PATTERN = { 0.4, 0.3, 0.5 }
@@ -190,8 +190,12 @@ local CFG = {
 
     RAID_NAME = "Flame",
 
+    -- Igual que Yeo Hub (Xeno). false = logica anterior del farm
+    XENO_ATTACK = true,   -- cada frame, rango 5000
+    XENO_BRING  = true,   -- mobs alrededor de ti
+
     -- Velocidad de vuelo (studs/s): dentro de una isla y entre islas
-    SPEEDS = { 150, 175 }, -- se alternan en cada vuelo
+    SPEEDS = { 170 },       -- velocidad de vuelo fija
 }
 
 -- El boton de la UI guarda su estado en un archivo (el script se reinicia al cambiar de Sea)
@@ -1635,6 +1639,621 @@ end))
 
 local AttackTarget, AttackTargetTick = nil, 0
 
+-- ==================== YEO HUB (XENO CEL) ====================
+-- Va dentro de una funcion para no pasar el limite de variables locales
+A2800.Yeo = function()
+--[[
+    YEO HUB - EDICIÓN OPTIMIZADA PARA XENO
+    Fix: No Fog integrado, Bring Mobs como módulo "mob" SIN botón flotante.
+    UI: Solo botón flotante 👾 arrastrable para ocultar/mostrar menú.
+    Añadido: Follow (versión independiente con botón "tp") en pestaña Combat.
+]]
+
+-- ==================== FALLBACKS EXECUTOR ====================
+getrawmetatable = getrawmetatable or (debug and debug.getmetatable) or function() return nil end
+setreadonly = setreadonly or function() end
+newcclosure = newcclosure or function(f) return f end
+getnamecallmethod = getnamecallmethod or function() return "" end
+unpack = unpack or table.unpack
+
+-- ==================== SERVICIOS ====================
+local players = game:GetService("Players")
+local replicatedStorage = game:GetService("ReplicatedStorage")
+local userInputService = game:GetService("UserInputService")
+local runService = game:GetService("RunService")
+local tweenService = game:GetService("TweenService")
+local workspace = game:GetService("Workspace")
+local lighting = game:GetService("Lighting")
+local CoreGui = game:GetService("CoreGui")
+local lp = players.LocalPlayer
+
+-- Fix para Xeno: Prioriza PlayerGui directamente si CoreGui falla
+local parentGui = lp:WaitForChild("PlayerGui")
+pcall(function()
+    if gethui then
+        parentGui = gethui()
+    elseif CoreGui:FindFirstChild("RobloxGui") then
+        parentGui = CoreGui
+    end
+end)
+
+-- ==================== VARIABLES Y ESTADOS ====================
+local FastAttackEnabled = false
+local FastAttackRange = 5000
+local FireRate = 0
+local lastFire = 0
+local FastAttackConnection = nil
+
+local Net = replicatedStorage:WaitForChild("Modules"):WaitForChild("Net")
+local RegisterHit = Net:WaitForChild("RE/RegisterHit")
+local RegisterAttack = Net:WaitForChild("RE/RegisterAttack")
+
+local speedEnabled = false
+local currentSpeed = 120
+local superJumpEnabled = false
+local infJumpEnabled = false
+
+local noclipEnabled = false
+local v4AutoEnabled = false
+local V4Connection = nil
+
+local stretchedResEnabled = false
+local stretchedResConn = nil
+local originalFOV = 70
+
+local noFogEnabled = false
+local noFogConn = nil
+
+local ESPEnabled = false
+local ESPObjects = {}
+local espUpdateConnection = nil
+
+-- Follow (versión independiente)
+local followActive = false
+local followThread = nil
+local followTarget = nil
+local followButton = nil
+local DISTANCE = 48
+local CHANGE_INTERVAL = 0.3
+
+-- ==================== FAST ATTACK ====================
+local function StartFastAttack()
+    if FastAttackConnection then FastAttackConnection:Disconnect() end
+
+    FastAttackConnection = runService.RenderStepped:Connect(function()
+        if not IsActive() then return end
+        local farming = CFG.XENO_ATTACK and AttackTarget and tick() - AttackTargetTick < 0.2
+        if not FastAttackEnabled and not farming then return end
+
+        if FireRate > 0 and (tick() - lastFire) < FireRate then return end
+        lastFire = tick()
+
+        pcall(function()
+            local myChar = lp.Character
+            local myHRP = myChar and myChar:FindFirstChild("HumanoidRootPart")
+            if not myHRP then return end
+
+            local targets = {}
+
+            for _, player in pairs(FastAttackEnabled and players:GetPlayers() or {}) do
+                if player ~= lp and player.Character then
+                    local hum = player.Character:FindFirstChild("Humanoid")
+                    local hrp = player.Character:FindFirstChild("HumanoidRootPart")
+                    if hum and hrp and hum.Health > 0 and (hrp.Position - myHRP.Position).Magnitude <= FastAttackRange then
+                        table.insert(targets, player.Character)
+                    end
+                end
+            end
+
+            local enemies = workspace:FindFirstChild("Enemies")
+            if enemies then
+                for _, npc in pairs(enemies:GetChildren()) do
+                    local hum = npc:FindFirstChild("Humanoid")
+                    local hrp = npc:FindFirstChild("HumanoidRootPart")
+                    if hum and hrp and hum.Health > 0 and (hrp.Position - myHRP.Position).Magnitude <= FastAttackRange then
+                        table.insert(targets, npc)
+                    end
+                end
+            end
+
+            if #targets == 0 then return end
+
+            local allTargets = {}
+            for _, char in pairs(targets) do
+                local head = char:FindFirstChild("Head")
+                if head then
+                    table.insert(allTargets, {char, head})
+                end
+            end
+
+            if #allTargets == 0 then return end
+
+            RegisterAttack:FireServer(0)
+            RegisterHit:FireServer(allTargets[1][2], allTargets)
+
+            local commF = replicatedStorage:FindFirstChild("Remotes") and replicatedStorage.Remotes:FindFirstChild("CommF_")
+            if commF then
+                pcall(function()
+                    commF:InvokeServer("CombatLog", allTargets[1][1])
+                end)
+            end
+        end)
+    end)
+end
+
+local function StopFastAttack()
+    if FastAttackConnection then
+        FastAttackConnection:Disconnect()
+        FastAttackConnection = nil
+    end
+end
+
+-- ==================== BRING MOBS (módulo "mob" SIN botón flotante) ====================
+local BringMobsEnabled = false
+local trackedMobs = {}
+local MAX_PURSUE_DISTANCE = 400
+local NPC_OFFSET          = 5
+local RETURN_INSTA        = true
+
+local function saveMobState(mob)
+    if trackedMobs[mob] then return end
+    local hum = mob:FindFirstChildOfClass("Humanoid")
+    local root = mob:FindFirstChild("HumanoidRootPart")
+    if not hum or not root then return end
+
+    trackedMobs[mob] = {
+        origin = mob:GetPivot(),
+        hum = hum,
+        root = root,
+        origSpeed = hum.WalkSpeed,
+        origJump = hum.JumpPower,
+    }
+end
+
+local function restoreMobState(mob)
+    local data = trackedMobs[mob]
+    if not data then return end
+
+    pcall(function()
+        local bv = data.root:FindFirstChild("BodyVelocity")
+        if bv then bv:Destroy() end
+
+        if data.hum and data.hum.Parent then
+            data.hum.WalkSpeed = data.origSpeed or 16
+            data.hum.JumpPower = data.origJump or 50
+        end
+
+        if data.root and data.root.Parent then
+            data.root.CanCollide = true
+        end
+
+        if mob.Parent and data.origin then
+            mob:PivotTo(data.origin)
+        end
+    end)
+
+    trackedMobs[mob] = nil
+end
+
+local function BringEnemy(targetMob)
+    if not BringMobsEnabled then return end
+
+    local myChar = lp.Character
+    local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
+    local myHum  = myChar and myChar:FindFirstChildOfClass("Humanoid")
+    if not myRoot or not myHum or myHum.Health <= 0 then return end
+
+    pcall(function()
+        if sethiddenproperty then
+            sethiddenproperty(lp, "SimulationRadius", math.huge)
+        end
+    end)
+
+    local myPos = myRoot.Position
+    local myCFrame = myRoot.CFrame
+
+    if not targetMob then
+        local closest, closestDist = nil, math.huge
+        local enemiesFolder = workspace:FindFirstChild("Enemies")
+        if not enemiesFolder then return end
+        for _, enemy in ipairs(enemiesFolder:GetChildren()) do
+            local hum = enemy:FindFirstChildOfClass("Humanoid")
+            local root = enemy:FindFirstChild("HumanoidRootPart")
+            if hum and root and hum.Health > 0 then
+                local d = (root.Position - myPos).Magnitude
+                if d < closestDist and d <= MAX_PURSUE_DISTANCE then
+                    closestDist = d
+                    closest = enemy
+                end
+            end
+        end
+        targetMob = closest
+    end
+
+    local processList = {}
+    if targetMob then
+        local enemiesFolder = workspace:FindFirstChild("Enemies")
+        if enemiesFolder then
+            for _, enemy in ipairs(enemiesFolder:GetChildren()) do
+                if enemy.Name == targetMob.Name then
+                    table.insert(processList, enemy)
+                end
+            end
+        end
+    end
+
+    for mob, _ in pairs(trackedMobs) do
+        if not mob.Parent then
+            trackedMobs[mob] = nil
+        end
+    end
+
+    local index = 0
+    for _, mob in ipairs(processList) do
+        local hum  = mob:FindFirstChildOfClass("Humanoid")
+        local root = mob:FindFirstChild("HumanoidRootPart")
+        if not hum or not root or hum.Health <= 0 then
+            if trackedMobs[mob] then trackedMobs[mob] = nil end
+            continue
+        end
+
+        local distanceToMe = (root.Position - myPos).Magnitude
+        local isTracked = trackedMobs[mob] ~= nil
+
+        if distanceToMe <= MAX_PURSUE_DISTANCE then
+            if not isTracked then
+                saveMobState(mob)
+            end
+
+            pcall(function()
+                local bv = root:FindFirstChild("BodyVelocity")
+                if bv then bv:Destroy() end
+
+                local angle = (index * (math.pi * 2 / math.max(#processList, 1)))
+                local offsetX = math.cos(angle) * NPC_OFFSET
+                local offsetZ = math.sin(angle) * NPC_OFFSET
+                index = index + 1
+
+                local targetPos = myCFrame * CFrame.new(offsetX, 0, offsetZ)
+                mob:PivotTo(CFrame.new(targetPos.Position, myPos))
+
+                root.CanCollide = false
+                root.AssemblyLinearVelocity = Vector3.zero
+                root.AssemblyAngularVelocity = Vector3.zero
+                hum.WalkSpeed = 0
+                hum.JumpPower = 0
+            end)
+        else
+            if isTracked then
+                if RETURN_INSTA then
+                    local data = trackedMobs[mob]
+                    pcall(function()
+                        mob:PivotTo(data.origin)
+                    end)
+                    task.wait()
+                    restoreMobState(mob)
+                else
+                    local data = trackedMobs[mob]
+                    local bv = root:FindFirstChild("BodyVelocity")
+                    if not bv then
+                        bv = Instance.new("BodyVelocity")
+                        bv.Name = "BodyVelocity"
+                        bv.MaxForce = Vector3.new(1e9, 1e9, 1e9)
+                        bv.Parent = root
+                    end
+                    local backDir = (data.origin.Position - root.Position)
+                    if backDir.Magnitude > 3 then
+                        bv.Velocity = backDir.Unit * 40
+                    else
+                        restoreMobState(mob)
+                    end
+                end
+            end
+        end
+    end
+
+    local inProcess = {}
+    for _, m in ipairs(processList) do inProcess[m] = true end
+
+    for mob, data in pairs(trackedMobs) do
+        if mob.Parent and not inProcess[mob] then
+            local root = data.root
+            local hum = data.hum
+            if not root or not root.Parent or not hum or hum.Health <= 0 then
+                trackedMobs[mob] = nil
+                continue
+            end
+
+            local distanceToMe = (root.Position - myPos).Magnitude
+
+            if distanceToMe > MAX_PURSUE_DISTANCE or not BringMobsEnabled then
+                if RETURN_INSTA then
+                    pcall(function()
+                        mob:PivotTo(data.origin)
+                    end)
+                    task.wait()
+                    restoreMobState(mob)
+                else
+                    local bv = root:FindFirstChild("BodyVelocity")
+                    if not bv then
+                        bv = Instance.new("BodyVelocity")
+                        bv.Name = "BodyVelocity"
+                        bv.MaxForce = Vector3.new(1e9, 1e9, 1e9)
+                        bv.Parent = root
+                    end
+                    local backDir = (data.origin.Position - root.Position)
+                    if backDir.Magnitude > 3 then
+                        bv.Velocity = backDir.Unit * 40
+                    else
+                        restoreMobState(mob)
+                    end
+                end
+            end
+        end
+    end
+end
+
+local function recallAllMobs()
+    for mob, data in pairs(trackedMobs) do
+        if mob.Parent and data.root and data.root.Parent then
+            pcall(function()
+                mob:PivotTo(data.origin)
+            end)
+            task.wait()
+            restoreMobState(mob)
+        else
+            trackedMobs[mob] = nil
+        end
+    end
+end
+
+-- Toggle SIN botón flotante
+local function toggleBringMob(state)
+    BringMobsEnabled = state
+    if not state then
+        recallAllMobs()
+    end
+    return state
+end
+
+-- Loop principal
+task.spawn(function()
+    while IsActive() and task.wait(0.1) do
+        if BringMobsEnabled then
+            pcall(function()
+                BringEnemy(nil)
+            end)
+        end
+    end
+end)
+
+-- ==================== AUTO V4 ====================
+local function StartV4Auto()
+    if V4Connection then V4Connection:Disconnect() end
+    V4Connection = runService.Heartbeat:Connect(function()
+        if not v4AutoEnabled then
+            if V4Connection then
+                V4Connection:Disconnect()
+                V4Connection = nil
+            end
+            return
+        end
+        pcall(function()
+            local char = lp.Character
+            if char and char:FindFirstChild("Awakening") then
+                char.Awakening.RemoteFunction:InvokeServer(true)
+            elseif lp.Backpack:FindFirstChild("Awakening") then
+                lp.Backpack.Awakening.RemoteFunction:InvokeServer(true)
+            end
+        end)
+    end)
+end
+
+-- ==================== ANTI LAVA XENO ====================
+local AntiLavaEnabled = false
+local antiLavaConn = nil
+
+local function applyAntiLava()
+    if antiLavaConn then antiLavaConn:Disconnect() end
+
+    antiLavaConn = runService.Stepped:Connect(function()
+        if not AntiLavaEnabled then return end
+        local char = lp.Character
+        if not char then return end
+
+        for _, v in pairs(char:GetDescendants()) do
+            if v:IsA("BasePart") then
+                if v.Name ~= "HumanoidRootPart"
+                   and v.Name ~= "Torso"
+                   and v.Name ~= "UpperTorso" then
+                    v.CanTouch = false
+                end
+            end
+        end
+    end)
+end
+
+local function stopAntiLava()
+    if antiLavaConn then antiLavaConn:Disconnect(); antiLavaConn = nil end
+    local char = lp.Character
+    if char then
+        for _, v in pairs(char:GetDescendants()) do
+            if v:IsA("BasePart") then
+                v.CanTouch = true
+            end
+        end
+    end
+end
+
+local function toggleAntiLava(state)
+    AntiLavaEnabled = state
+    if AntiLavaEnabled then
+        applyAntiLava()
+    else
+        stopAntiLava()
+    end
+end
+
+-- ==================== DELETE SHIP XENO ====================
+local ShipNames = {"CursedShip", "Cursed Ship", "Ship", "CursedShipModel"}
+local ExteriorNames = {"Wall", "Floor", "Ceiling", "Base", "Hull", "Window", "DoorFrame"}
+
+local function deleteShipStructure()
+    local deletedCount = 0
+
+    task.spawn(function()
+        for _, obj in pairs(workspace:GetDescendants()) do
+            for _, shipName in pairs(ShipNames) do
+                if obj.Name:find(shipName) and (obj:IsA("Model") or obj:IsA("Folder")) then
+
+                    for _, child in pairs(obj:GetDescendants()) do
+                        if child:IsA("BasePart") then
+                            if child.Parent and not child.Parent:FindFirstChild("Humanoid") then
+                                local isExterior = false
+                                for _, ext in pairs(ExteriorNames) do
+                                    if child.Name:find(ext) then
+                                        isExterior = true
+                                        break
+                                    end
+                                end
+                                if not isExterior then
+                                    child:Destroy()
+                                    deletedCount = deletedCount + 1
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        print("🚢 Barco: " .. deletedCount .. " partes eliminadas.")
+    end)
+end
+
+-- ==================== VISUALES ====================
+local function toggleStretchedRes(state)
+    stretchedResEnabled = state
+    local cam = workspace.CurrentCamera
+    if not cam then return end
+
+    if state then
+        originalFOV = cam.FieldOfView
+        stretchedResConn = runService.RenderStepped:Connect(function()
+            cam.FieldOfView = 120
+        end)
+    else
+        if stretchedResConn then
+            stretchedResConn:Disconnect()
+            stretchedResConn = nil
+        end
+        cam.FieldOfView = originalFOV
+    end
+end
+
+local function applyFullDayFog()
+    pcall(function()
+        lighting.ClockTime = 14
+        lighting.Brightness = 2.2
+        lighting.GlobalShadows = true
+        lighting.Ambient = Color3.fromRGB(170,170,170)
+        lighting.OutdoorAmbient = Color3.fromRGB(170,170,170)
+        lighting.ColorShift_Bottom = Color3.fromRGB(0,0,0)
+        lighting.ColorShift_Top = Color3.fromRGB(0,0,0)
+        lighting.ExposureCompensation = 0.2
+        lighting.GeographicLatitude = 41.733
+        lighting.FogStart = 999999999
+        lighting.FogEnd = 999999999
+
+        if lighting:FindFirstChild("Atmosphere") then
+            local atm = lighting.Atmosphere
+            atm.Density = 0
+            atm.Offset = 0
+            atm.Haze = 0
+            atm.Glare = 0
+        end
+
+        for _, v in pairs(lighting:GetDescendants()) do
+            if v:IsA("Atmosphere") then
+                v.Density = 0
+                v.Haze = 0
+            elseif v:IsA("BloomEffect")
+                or v:IsA("BlurEffect")
+                or v:IsA("SunRaysEffect")
+                or v:IsA("DepthOfFieldEffect")
+                or v:IsA("ColorCorrectionEffect") then
+                v.Enabled = false
+            end
+        end
+    end)
+end
+
+local function restoreLighting()
+    pcall(function()
+        lighting.ClockTime = 12
+        lighting.Brightness = 1
+        lighting.Ambient = Color3.fromRGB(127,127,127)
+        lighting.OutdoorAmbient = Color3.fromRGB(127,127,127)
+        lighting.ExposureCompensation = 0
+        lighting.FogStart = 0
+        lighting.FogEnd = 100000
+
+        if lighting:FindFirstChild("Atmosphere") then
+            local atm = lighting.Atmosphere
+            atm.Density = 0.3
+            atm.Haze = 2
+        end
+
+        for _, v in pairs(lighting:GetDescendants()) do
+            if v:IsA("BloomEffect")
+                or v:IsA("BlurEffect")
+                or v:IsA("SunRaysEffect")
+                or v:IsA("DepthOfFieldEffect")
+                or v:IsA("ColorCorrectionEffect") then
+                v.Enabled = true
+            end
+        end
+    end)
+end
+
+local function toggleNoFog(state)
+    noFogEnabled = state
+
+    if state then
+        applyFullDayFog()
+        if noFogConn then noFogConn:Disconnect() end
+        noFogConn = runService.RenderStepped:Connect(function()
+            if noFogEnabled then
+                applyFullDayFog()
+            end
+        end)
+    else
+        if noFogConn then
+            noFogConn:Disconnect()
+            noFogConn = nil
+        end
+        restoreLighting()
+    end
+end
+
+
+StartFastAttack()
+v4AutoEnabled = true
+StartV4Auto()
+toggleNoFog(true)
+toggleAntiLava(true)
+
+-- puente para el auto farm
+A2800.Bring = function(mob)
+    BringMobsEnabled = true
+    BringEnemy(mob)
+end
+A2800.Origin = function(mob)
+    local data = trackedMobs[mob]
+    return data and data.origin.Position
+end
+end
+task.spawn(A2800.Yeo)
+
 -- Fast attack copiado del metodo de Quantum (quantum.lua):
 --  * RegisterAttack (RE) + RegisterHit via require(Modules.Net):RemoteEvent("RegisterHit", true)
 --  * hasta 2 objetivos (10 con Buddha) a <= 50 studs, ordenados por cercania
@@ -1751,7 +2370,7 @@ task.spawn(function()
         attackPatternIndex = attackPatternIndex % #ATTACK_PATTERN + 1
         task.wait(attackInterval)
         -- solo pega si el farm marco un objetivo hace un instante
-        if AttackTarget and tick() - AttackTargetTick < 0.2 then
+        if not CFG.XENO_ATTACK and AttackTarget and tick() - AttackTargetTick < 0.2 then
             QuantumFastAttack(AttackTarget, attackInterval)
         end
     end
@@ -2422,7 +3041,8 @@ local function GoUpperSkyInner()
         TPLog("SKY | ya estabamos arriba en Upper Skylands")
         return true
     end
-    -- Subir SIN portal: vuelo directo a Upper Skylands
+    -- Primero el portal del juego; el vuelo largo queda solo de respaldo
+    if SkyPortal(SKY_HIGH, "subir", SKY_PORTAL_ENTRY) then return true end
     SetStatus("Subiendo a Upper Skylands volando...")
     local t0 = tick()
     while IsActive() and tick() - t0 < 60 do
@@ -3187,6 +3807,10 @@ local function KillTargetMob(mob, requireQuestMon, raidMode, zoneCheck)
         local r = m:FindFirstChild("HumanoidRootPart") or m.PrimaryPart
         if not r then return nil end
         local h = math.clamp(PosY, 5, 25)
+        if CFG.XENO_BRING then
+            local base = (A2800.Origin and A2800.Origin(m)) or r.Position
+            return CFrame.new(base + Vector3.new(0, h, 0.5))
+        end
         if not ORBIT_ENABLED then
             return CFrame.new(r.Position + Vector3.new(0, h, 0.5))
         end
@@ -3265,12 +3889,12 @@ local function KillTargetMob(mob, requireQuestMon, raidMode, zoneCheck)
         if curHrp and goal then
             if (curHrp.Position - goal.Position).Magnitude > 3 then
                 local delta = goal.Position - curHrp.Position
-                local step = math.min(delta.Magnitude * 0.35, 175 * math.min(dt, 0.1))   -- tope de 175 studs/s
+                local step = math.min(delta.Magnitude * 0.35, 170 * math.min(dt, 0.1))   -- tope de 170 studs/s
                 curHrp.CFrame = goal.Rotation + (curHrp.Position + delta.Unit * step)
             end
             curHrp.AssemblyLinearVelocity = Vector3.zero
         end
-        QuantumBringEnemies(mob)
+        if CFG.XENO_BRING and A2800.Bring then A2800.Bring(mob) else QuantumBringEnemies(mob) end
         AttackTarget, AttackTargetTick = mob, tick()
     end
 
@@ -4083,6 +4707,7 @@ local function CollectSpawnedFruit()
     if First_Sea then
         local fruitUp = handle.Position.Y >= SKY_HIGH_MIN_Y
         local playerUp = hrp.Position.Y >= SKY_HIGH_MIN_Y
+        if fruitUp ~= playerUp then return false end   -- no cruzar el cielo por una fruta
         if playerUp ~= fruitUp then
             if fruitUp then
                 -- Ignorar frutas de Upper Skylands mientras no tengamos mision arriba
