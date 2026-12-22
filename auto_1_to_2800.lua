@@ -4174,7 +4174,7 @@ local function FarmCurrentQuest()
     hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
     if not hrp then return end
     -- Sin mobs a la vista: bajar y esperar en el suelo. Con mobs: seguir flotando.
-    local landed = (not mobsNear) and anchor ~= nil and LandOnGround(60)
+    local landed = (not mobsNear) and LandOnGround(60)
     hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
     if not hrp then return end
     local holdCF = hrp.CFrame
