@@ -3461,9 +3461,9 @@ local function KillTargetMob(mob, requireQuestMon, raidMode, zoneCheck)
         AttackTarget, AttackTargetTick = mob, tick()
     end
 
-    -- Seguir flotando al matar: sin el BodyClip el personaje se cae (noclip) hasta el siguiente mob
+    -- Fin de la pelea: quitar BodyClip (esto tambien apaga el noclip)
     if bv and bv.Parent then
-        bv.Velocity = Vector3.zero
+        bv:Destroy()
     end
 end
 
