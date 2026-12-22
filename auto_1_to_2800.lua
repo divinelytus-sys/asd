@@ -4379,47 +4379,28 @@ end)
 
 -- AUTO HOP: si dos cuentas tuyas caen en el mismo server, una se cambia
 task.spawn(function()
-    -- Cuentas que estan corriendo AHORITA en este aparato: cada cuenta escribe su propio archivo
-    -- (CuentaActiva_<nombre>.txt) con la hora cada 10 s; solo cuentan los que se actualizaron hace < 40 s.
-    -- Asi no se acumulan cuentas viejas y no hay choques al escribir (cada cuenta, su archivo).
-    local PREFIX, FRESH = "CuentaActiva_", 40
-    local FILE = A2800.Path("MisCuentas.txt")   -- respaldo si el ejecutor no tiene listfiles
+    local FILE = A2800.Path("MisCuentas.txt")
     local EXTRA = {}  -- opcional: nombres fijos extra, ej. { "Usuario1" }
     local Players = game:GetService("Players")
     local me = Players.LocalPlayer
 
+    -- Deteccion: cada cuenta se anota en MisCuentas.txt y se lee ese archivo
     local function Register()
-        pcall(function() writefile(A2800.Path(PREFIX .. me.Name .. ".txt"), tostring(os.time())) end)
         pcall(function()
-            local old = isfile(FILE) and readfile(FILE) or ""
-            if not string.find("\n" .. old, "\n" .. me.Name .. "\n", 1, true) then writefile(FILE, old .. me.Name .. "\n") end
+            local txt = (isfile(FILE) and readfile(FILE)) or ""
+            if not ("\n" .. txt):find("\n" .. me.Name .. "\n", 1, true) then
+                if txt ~= "" and txt:sub(-1) ~= "\n" then txt = txt .. "\n" end
+                writefile(FILE, txt .. me.Name .. "\n")
+            end
         end)
     end
 
     local function Mine()
+        Register()
         local set = { [string.lower(me.Name)] = true }
         for _, n in ipairs(EXTRA) do set[string.lower(n)] = true end
-        if listfiles then
-            for _, dir in ipairs({ A2800.Dir or "", "." }) do
-                local ok, files = pcall(listfiles, dir)
-                if ok and type(files) == "table" then
-                    for _, path in ipairs(files) do
-                        local name = string.match(path, PREFIX .. "([%w_]+)%.txt$")
-                        if name then
-                            pcall(function()
-                                local t = tonumber(readfile(path))
-                                if t and math.abs(os.time() - t) <= FRESH then set[string.lower(name)] = true end
-                            end)
-                        end
-                    end
-                    break
-                end
-            end
-        end
         pcall(function()
-            if isfile(FILE) then
-                for n in string.gmatch(readfile(FILE), "[%w_]+") do set[string.lower(n)] = true end
-            end
+            for n in string.gmatch(readfile(FILE), "[%w_]+") do set[string.lower(n)] = true end
         end)
         return set
     end
@@ -4565,13 +4546,6 @@ task.spawn(function()
     while IsActive() do
         Register()
         local leave = MustLeave()
-        pcall(function()
-            local t = {}
-            for n in pairs(Mine()) do t[#t + 1] = n end
-            game:GetService("StarterGui"):SetCore("SendNotification", {
-                Title = "HOP: debo irme=" .. tostring(leave),
-                Text = table.concat(t, ", "), Duration = 5 })
-        end)
         if tick() - lastLog > 60 then
             lastLog = tick()
             local names = {}
