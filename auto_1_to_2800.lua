@@ -1142,7 +1142,7 @@ local function TPLog(msg)
         if not writefile then return end
         local m = tostring(msg)
         -- sin LOGS solo se guardan latidos (mem/fps) y desconexiones
-        if getgenv().LOGS ~= true and not (m:find("^LATIDO") or m:find("^DESCONEXION")) then return end
+        if getgenv().LOGS ~= true and not (m:find("^LATIDO") or m:find("^DESCONEXION") or m:find("^HOP")) then return end
         local line = os.date("%H:%M:%S") .. " | " .. tostring(msg) .. "\n"
         if appendfile and isfile and isfile(TP_LOG_FILE) then
             appendfile(TP_LOG_FILE, line)
@@ -4390,23 +4390,19 @@ task.spawn(function()
 
     local function Register()
         pcall(function() writefile(A2800.Path(PREFIX .. me.Name .. ".txt"), tostring(os.time())) end)
-        if not listfiles then
-            pcall(function()
-                local old = isfile(FILE) and readfile(FILE) or ""
-                if not string.find(old, me.Name, 1, true) then writefile(FILE, old .. me.Name .. "\n") end
-            end)
-        end
+        pcall(function()
+            local old = isfile(FILE) and readfile(FILE) or ""
+            if not string.find("\n" .. old, "\n" .. me.Name .. "\n", 1, true) then writefile(FILE, old .. me.Name .. "\n") end
+        end)
     end
 
     local function Mine()
         local set = { [string.lower(me.Name)] = true }
         for _, n in ipairs(EXTRA) do set[string.lower(n)] = true end
-        local listed = false
         if listfiles then
             for _, dir in ipairs({ A2800.Dir or "", "." }) do
                 local ok, files = pcall(listfiles, dir)
                 if ok and type(files) == "table" then
-                    listed = true
                     for _, path in ipairs(files) do
                         local name = string.match(path, PREFIX .. "([%w_]+)%.txt$")
                         if name then
@@ -4420,13 +4416,11 @@ task.spawn(function()
                 end
             end
         end
-        if not listed then
-            pcall(function()
-                if isfile(FILE) then
-                    for n in string.gmatch(readfile(FILE), "[%w_]+") do set[string.lower(n)] = true end
-                end
-            end)
-        end
+        pcall(function()
+            if isfile(FILE) then
+                for n in string.gmatch(readfile(FILE), "[%w_]+") do set[string.lower(n)] = true end
+            end
+        end)
         return set
     end
 
@@ -4571,6 +4565,13 @@ task.spawn(function()
     while IsActive() do
         Register()
         local leave = MustLeave()
+        pcall(function()
+            local t = {}
+            for n in pairs(Mine()) do t[#t + 1] = n end
+            game:GetService("StarterGui"):SetCore("SendNotification", {
+                Title = "HOP: debo irme=" .. tostring(leave),
+                Text = table.concat(t, ", "), Duration = 5 })
+        end)
         if tick() - lastLog > 60 then
             lastLog = tick()
             local names = {}
