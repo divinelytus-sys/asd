@@ -1788,7 +1788,8 @@ task.spawn(function()
         pcall(function()
             for _, v in ipairs(LocalPlayer.Character:GetDescendants()) do
                 if v:IsA("BasePart") and v.Name ~= "HumanoidRootPart"
-                   and v.Name ~= "Torso" and v.Name ~= "UpperTorso" then
+                   and v.Name ~= "Torso" and v.Name ~= "UpperTorso"
+                   and not v:FindFirstAncestorOfClass("Tool") then
                     v.CanTouch = false
                 end
             end
@@ -3535,26 +3536,33 @@ local function HandleSea1ToSea2()
             -- Paso 2/4: Ir a la puerta de hielo en Frozen Village y abrirla con la llave equipada
             SetStatus("Sea 2 [2/4]: Yendo a la puerta de hielo con la llave...")
             EquipWeapon("Key")
-            TweenTo(doorCF * CFrame.new(0, 2, 0))
-            task.wait(0.2)
-            EquipWeapon("Key")
-            local keyTool = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("Key")
-            if door and keyTool and firetouchinterest then
-                pcall(function()
-                    local h = LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-                    if h then
-                        firetouchinterest(h, door, 0)
-                        task.wait(0.1)
-                        firetouchinterest(h, door, 1)
+            TweenTo(doorCF)
+            -- el mapa pudo cargar al llegar: volver a buscar la puerta
+            iceMap = Workspace:FindFirstChild("Map") and Workspace.Map:FindFirstChild("Ice")
+            door = iceMap and iceMap:FindFirstChild("Door")
+            if door then
+                for i = 1, 20 do
+                    if not door.CanCollide then break end
+                    EquipWeapon("Key")
+                    local c = LocalPlayer.Character
+                    local h = c and c:FindFirstChild("HumanoidRootPart")
+                    local key = c and c:FindFirstChild("Key")
+                    local handle = key and key:FindFirstChild("Handle")
+                    if h and handle then
+                        handle.CanTouch = true
+                        h.CFrame = door.CFrame * CFrame.new(0, 0, (i % 2 == 0) and 2 or -2)
+                        if firetouchinterest then
+                            pcall(function()
+                                firetouchinterest(handle, door, 0)
+                                task.wait(0.1)
+                                firetouchinterest(handle, door, 1)
+                            end)
+                        end
                     end
-                    if keyTool:FindFirstChild("Handle") then
-                        firetouchinterest(keyTool.Handle, door, 0)
-                        task.wait(0.1)
-                        firetouchinterest(keyTool.Handle, door, 1)
-                    end
-                end)
+                    task.wait(0.2)
+                end
             end
-            TPLog("SEA2 | Paso 2/4 abriendo puerta | UsedKey=" .. tostring(progress.UsedKey))
+            TPLog("SEA2 | Paso 2/4 puerta=" .. tostring(door ~= nil) .. " abierta=" .. tostring(door ~= nil and not door.CanCollide) .. " llave=" .. tostring(HasTool("Key")))
             task.wait(0.5)
         end
         return
