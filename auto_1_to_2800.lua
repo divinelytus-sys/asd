@@ -1715,42 +1715,69 @@ function XENO.Attack(primaryMob)
     return true
 end
 
--- Bring estilo Xeno (PivotTo): objetivo + 2 mobs, juntos en un punto fijo debajo de ti.
--- El punto no sigue tus vueltas; si no, los mobs girarian contigo y te irias desplazando.
+-- Bring estilo Quantum: BodyPosition que jala a los mobs del mismo nombre hacia el objetivo
+XENO.tagged = {}
+
+function XENO.Pull(mob, name)
+    local r = mob:FindFirstChild("HumanoidRootPart")
+    local h = mob:FindFirstChildOfClass("Humanoid")
+    if not (r and h) then return end
+    XENO.tagged[mob] = true
+    task.spawn(function()
+        local bp = Instance.new("BodyPosition")
+        bp.Name = "BringBodyPos"
+        bp.MaxForce = Vector3.new(1e6, 1e6, 1e6)
+        bp.P, bp.D = 8000, 600
+        bp.Position = r.Position
+        bp.Parent = r
+        local limit, misses = tick() + 25, 0
+        while IsActive() and mob.Parent and r.Parent and h.Health > 0 and tick() < limit and misses <= 15 do
+            local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+            local goal = XENO.cache and XENO.cache[name]
+            if hrp and goal and (hrp.Position - r.Position).Magnitude <= BringRadius + 50 then
+                for _, v in ipairs(mob:GetChildren()) do
+                    if v:IsA("BasePart") then v.CanCollide = false end
+                end
+                r.AssemblyLinearVelocity = Vector3.zero
+                r.AssemblyAngularVelocity = Vector3.zero
+                bp.Position = goal.Position
+                misses = 0
+            else
+                misses = misses + 1
+            end
+            task.wait(0.04)
+        end
+        pcall(function() bp:Destroy() end)
+        XENO.tagged[mob] = nil
+    end)
+end
+
 function XENO.Bring(targetMob)
-    if tick() - XENO.lastBring < 0.1 then return end
+    if tick() - XENO.lastBring < 0.25 then return end
     XENO.lastBring = tick()
     pcall(function()
+        local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
         local tRoot = targetMob and targetMob:FindFirstChild("HumanoidRootPart")
-        if not tRoot then return end
-        pcall(function() sethiddenproperty(LocalPlayer, "SimulationRadius", math.huge) end)
+        if not (hrp and tRoot) then return end
+        pcall(function() sethiddenproperty(LocalPlayer, "SimulationRadius", math.clamp(BringRadius + 50, 100, 500)) end)
+        XENO.cache = XENO.cache or {}
+        XENO.cache[targetMob.Name] = tRoot.CFrame
 
-        if XENO.name ~= targetMob.Name or not XENO.point
-           or (XENO.point - tRoot.Position).Magnitude > 40 then
-            XENO.name, XENO.point = targetMob.Name, tRoot.Position
+        local count = 0
+        for m in pairs(XENO.tagged) do
+            if m.Parent then count = count + 1 else XENO.tagged[m] = nil end
         end
-
-        local list = { targetMob }
+        local added = 0
         for _, m in ipairs(Workspace.Enemies:GetChildren()) do
-            if #list >= 3 then break end
-            local h = m:FindFirstChildOfClass("Humanoid")
+            if count >= 8 or added >= 4 then break end
             local r = m:FindFirstChild("HumanoidRootPart")
-            if m ~= targetMob and m.Name == targetMob.Name and h and r and h.Health > 0
-               and (r.Position - XENO.point).Magnitude <= BringRadius then
-                table.insert(list, m)
+            local h = m:FindFirstChildOfClass("Humanoid")
+            if m ~= targetMob and m.Name == targetMob.Name and not XENO.tagged[m] and r and h and h.Health > 0
+               and (r.Position - tRoot.Position).Magnitude <= BringRadius
+               and (r.Position - hrp.Position).Magnitude <= BringRadius then
+                XENO.Pull(m, targetMob.Name)
+                count, added = count + 1, added + 1
             end
-        end
-
-        for i, m in ipairs(list) do
-            local h = m:FindFirstChildOfClass("Humanoid")
-            local r = m:FindFirstChild("HumanoidRootPart")
-            local angle = (i - 1) * (math.pi * 2 / #list)
-            m:PivotTo(CFrame.new(XENO.point + Vector3.new(math.cos(angle) * 4, 0, math.sin(angle) * 4)))
-            r.CanCollide = false
-            r.AssemblyLinearVelocity = Vector3.zero
-            r.AssemblyAngularVelocity = Vector3.zero
-            h.WalkSpeed = 0
-            h.JumpPower = 0
         end
     end)
 end
@@ -1797,16 +1824,6 @@ task.spawn(function()
 end)
 
 local AttackTarget, AttackTargetTick = nil, 0
-
--- Fast attack de Xeno: en cada frame mientras el farm tenga objetivo
-A2800.Track(RunService.RenderStepped:Connect(function()
-    if not IsActive() or not AttackTarget or tick() - AttackTargetTick >= 0.2 then return end
-    if tick() - (XENO.lastHit or 0) < CFG.XENO_RATE then return end
-    local char = LocalPlayer.Character
-    if not char or not char:FindFirstChildOfClass("Tool") then return end
-    XENO.lastHit = tick()
-    pcall(XENO.Attack, AttackTarget)
-end))
 
 -- Fast attack copiado del metodo de Quantum (quantum.lua):
 --  * RegisterAttack (RE) + RegisterHit via require(Modules.Net):RemoteEvent("RegisterHit", true)
@@ -1866,7 +1883,7 @@ local function AtkWhy(key, msg)
 end
 
 local function QuantumFastAttack(primaryMob, attackInterval)
-    pcall(function()
+    local ok, err = pcall(function()
         local char = LocalPlayer.Character
         local hrp = char and (char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart)
         local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -1916,16 +1933,14 @@ local function QuantumFastAttack(primaryMob, attackInterval)
             end
         end
     end)
+    if not ok then AtkWhy("error", tostring(err)) end
 end
 
 task.spawn(function()
     while IsActive() do
-        local attackInterval = ATTACK_PATTERN[attackPatternIndex]
-        attackPatternIndex = attackPatternIndex % #ATTACK_PATTERN + 1
-        task.wait(attackInterval)
-        -- solo pega si el farm marco un objetivo hace un instante
-        if false then -- reemplazado por el fast attack de Xeno
-            QuantumFastAttack(AttackTarget, attackInterval)
+        task.wait()
+        if AttackTarget and tick() - AttackTargetTick < 0.5 then
+            QuantumFastAttack(AttackTarget, 0)
         end
     end
 end)
