@@ -115,6 +115,7 @@ do
         return tostring(v)
     end
     function A2800.RLog(name, method, ...)
+        if getgenv().LOGS ~= true then return end   -- apagado: no formatea ni escribe
         local args = table.pack(...)
         pcall(function()
             local parts = {}
@@ -902,8 +903,10 @@ task.spawn(function()
         }):Play()
     end)
 
-    -- Animaciones: borde, barra, brillo del titulo, grietas y humo
+    -- Animaciones: apagadas por defecto (getgenv().PANEL_FX = true para verlas)
+    if getgenv().PANEL_FX ~= true then smoke:Destroy() end
     task.spawn(function()
+        if getgenv().PANEL_FX ~= true then return end
         local rot = 0
         while sg.Parent and IsActive() do
             local now = os.clock()
@@ -1124,6 +1127,9 @@ local TPStats     = {}
 local function TPLog(msg)
     pcall(function()
         if not writefile then return end
+        local m = tostring(msg)
+        -- sin LOGS solo se guardan latidos (mem/fps) y desconexiones
+        if getgenv().LOGS ~= true and not (m:find("^LATIDO") or m:find("^DESCONEXION")) then return end
         local line = os.date("%H:%M:%S") .. " | " .. tostring(msg) .. "\n"
         if appendfile and isfile and isfile(TP_LOG_FILE) then
             appendfile(TP_LOG_FILE, line)
