@@ -4282,90 +4282,114 @@ task.spawn(function()
         return t
     end
 
-    local function Hop()
-        local myJob = game.JobId
-        local TS = game:GetService("TeleportService")
-        local tried = {}
-        local function Go(jobId, how)
-            tried[jobId] = true
-            TPLog("HOP | " .. how .. " -> servidor " .. tostring(jobId) .. " (yo estoy en " .. tostring(myJob) .. ")")
-            if how == "navegador" then
-                local sb = game:GetService("ReplicatedStorage"):FindFirstChild("__ServerBrowser")
-                pcall(function() sb:InvokeServer("teleport", jobId) end)
-            else
-                pcall(function() TS:TeleportToPlaceInstance(game.PlaceId, jobId, me) end)
-            end
-            task.wait(10)   -- si sigue aqui, el teleport fallo: probar otro
-            return game.JobId ~= myJob
-        end
+    -- Servidores ya intentados: se recuerdan entre rondas para no insistir en uno lleno o muerto
+    local tried = {}   -- [jobId] = hora del intento
+    local failed, failMsg = false, nil
 
-        -- 1) Navegador de servidores del juego (metodo de Quantum: paginas en paralelo)
-        --    Mejora: junta los resultados y se va al servidor MAS VACIO, no al primero con Count < 12.
+    pcall(function()
+        game:GetService("TeleportService").TeleportInitFailed:Connect(function(plr, result, msg)
+            if plr ~= me then return end
+            failed, failMsg = true, tostring(result) .. " " .. tostring(msg)
+        end)
+    end)
+
+    local function ClearError()
+        pcall(function() game:GetService("GuiService"):ClearError() end)
+    end
+
+    local function Usable(id)
+        return id and id ~= game.JobId and (not tried[id] or tick() - tried[id] > 600)
+    end
+
+    -- Ejecuta una llamada que puede colgarse (InvokeServer / HttpGet) con limite de tiempo
+    local function Timed(limit, fn)
+        local done, ok, res = false, false, nil
+        task.spawn(function()
+            ok, res = pcall(fn)
+            done = true
+        end)
+        local t0 = tick()
+        while not done and tick() - t0 < limit do task.wait(0.1) end
+        if done and ok then return res end
+        return nil
+    end
+
+    local function Go(jobId, how)
+        tried[jobId] = tick()
+        failed, failMsg = false, nil
+        ClearError()
+        TPLog("HOP | " .. how .. " -> servidor " .. tostring(jobId))
+        task.spawn(function()   -- en otro hilo: si el juego no responde, no se traba el hop
+            local ok, err = pcall(function()
+                if how == "navegador" then
+                    game:GetService("ReplicatedStorage").__ServerBrowser:InvokeServer("teleport", jobId)
+                else
+                    game:GetService("TeleportService"):TeleportToPlaceInstance(game.PlaceId, jobId, me)
+                end
+            end)
+            if not ok then failed, failMsg = true, tostring(err) end
+        end)
+        local t0 = tick()
+        while not failed and tick() - t0 < 20 do task.wait(0.25) end
+        -- si seguimos aqui, fallo: limpiar el aviso y dar tiempo a que Roblox libere el teleport
+        TPLog("HOP | fallo: " .. (failMsg or "sin respuesta en 20 s"))
+        ClearError()
+        task.wait((failMsg and string.find(failMsg, "IsTeleporting")) and 15 or 3)
+        return false
+    end
+
+    local function TryList(cands, how)
+        Shuffle(cands)   -- al azar: los mas vacios suelen estar cerrandose y fallan
+        for i = 1, math.min(#cands, 6) do
+            if not IsActive() or not MustLeave() then return true end
+            if Go(cands[i], how) then return true end
+        end
+        return false
+    end
+
+    local function Hop()
+        -- 1) Navegador de servidores del juego
         local sb = game:GetService("ReplicatedStorage"):FindFirstChild("__ServerBrowser")
         if sb then
-            local cands, pending = {}, 0
-            for page = 1, 8 do
-                task.wait(0.5)   -- escalonado: no lanzar todas las consultas de golpe
-                pending += 1
-                task.spawn(function()
-                    local ok, list = pcall(function() return sb:InvokeServer(page) end)
-                    if ok and type(list) == "table" then
-                        for k, info in pairs(list) do
-                            local id = EntryId(k, info)
-                            local cnt = type(info) == "table" and tonumber(info.Count)
-                            if id and id ~= myJob and not tried[id] and cnt and cnt < 12 then
-                                cands[#cands + 1] = { id = id, n = cnt, r = math.random() }
-                            end
+            local cands, seen = {}, {}
+            for _ = 1, 6 do
+                local page = math.random(1, 40)
+                local list = Timed(5, function() return sb:InvokeServer(page) end)
+                if type(list) == "table" then
+                    for k, info in pairs(list) do
+                        local id = EntryId(k, info)
+                        local n = type(info) == "table" and tonumber(info.Count)
+                        if Usable(id) and not seen[id] and n and n >= 1 and n <= 9 then
+                            seen[id] = true
+                            cands[#cands + 1] = id
                         end
                     end
-                    pending -= 1
-                end)
+                end
+                if #cands >= 15 then break end
             end
-            local t0 = tick()
-            while pending > 0 and tick() - t0 < 8 do
-                if #cands >= 25 and tick() - t0 > 2 then break end   -- ya hay de sobra
-                task.wait(0.1)
-            end
-            table.sort(cands, function(x, y)
-                if x.n ~= y.n then return x.n < y.n end   -- menos jugadores primero
-                return x.r < y.r                           -- empate: al azar
-            end)
-            TPLog("HOP | navegador: " .. #cands .. " candidatos | mas vacio=" .. (cands[1] and cands[1].n or "-") .. " jugadores")
-            for i = 1, math.min(#cands, 10) do
-                if not IsActive() or not MustLeave() then return end
-                TPLog("HOP | probando servidor con " .. cands[i].n .. " jugadores")
-                if Go(cands[i].id, "navegador") then return end
-            end
-            TPLog("HOP | navegador: ningun candidato funciono")
+            TPLog("HOP | navegador: " .. #cands .. " candidatos")
+            if TryList(cands, "navegador") then return end
         else
             TPLog("HOP | no existe __ServerBrowser")
         end
 
-        -- 2) Respaldo: lista publica de Roblox y TeleportToPlaceInstance a un servidor concreto y distinto
-        local okH, body = pcall(function()
-            return game:HttpGet("https://games.roblox.com/v1/games/" .. game.PlaceId .. "/servers/Public?sortOrder=Asc&limit=100")
+        -- 2) Respaldo: lista publica de Roblox
+        local body = Timed(10, function()
+            return game:HttpGet("https://games.roblox.com/v1/games/" .. game.PlaceId .. "/servers/Public?sortOrder=Desc&excludeFullGames=true&limit=100")
         end)
-        if okH and body then
-            local okJ, data = pcall(function() return game:GetService("HttpService"):JSONDecode(body) end)
-            if okJ and type(data) == "table" and type(data.data) == "table" then
-                local cands = {}
-                for _, sv in ipairs(data.data) do
-                    if sv.id and sv.id ~= myJob and not tried[sv.id] and (sv.playing or 99) < (sv.maxPlayers or 12) - 1 then
-                        cands[#cands + 1] = sv.id
-                    end
+        local okJ, data = pcall(function() return game:GetService("HttpService"):JSONDecode(body) end)
+        if okJ and type(data) == "table" and type(data.data) == "table" then
+            local cands = {}
+            for _, sv in ipairs(data.data) do
+                if Usable(sv.id) and (sv.playing or 99) <= (sv.maxPlayers or 12) - 2 then
+                    cands[#cands + 1] = sv.id
                 end
-                Shuffle(cands)
-                for i = 1, math.min(#cands, 8) do
-                    if not IsActive() or not MustLeave() then return end
-                    if Go(cands[i], "roblox") then return end
-                end
-            else
-                TPLog("HOP | respaldo: respuesta de Roblox no valida")
             end
+            if TryList(cands, "roblox") then return end
         else
-            TPLog("HOP | respaldo: HttpGet fallo")
+            TPLog("HOP | respaldo: la lista de Roblox no respondio")
         end
-        TPLog("HOP | no encontre servidor distinto; reintento en 30 s")
+        TPLog("HOP | ningun servidor funciono; reintento en 30 s")
         task.wait(30)
     end
 
