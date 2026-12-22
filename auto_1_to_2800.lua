@@ -1,6 +1,6 @@
 --====================================================================
 -- Auto 1 -> 2800 (Headless / Zero-UI)
--- Basado en Quantum Hub (quantum.lua) + Banana Cat (Banana premium no key .lua.txt)
+-- Basado en Quantum Hub (quantum.lua)
 -- Sin botones: detecta Team, Sea, Nivel, Estilo, Frutas, Raids y Misiones solo.
 --====================================================================
 
@@ -985,13 +985,18 @@ task.spawn(function()
 end)
 
 --====================================================================
--- 1. DETECCION DE SEA (Banana / Quantum PlaceIds)
+-- 1. DETECCION DE SEA (Quantum)
 --====================================================================
 First_Sea  = false
 Second_Sea = false
 Third_Sea  = false
 
 local function DetectSea()
+    local sea = Workspace:GetAttribute("MAP")   -- metodo de Quantum
+    if sea == "Sea1" or sea == "Sea2" or sea == "Sea3" then
+        First_Sea, Second_Sea, Third_Sea = sea == "Sea1", sea == "Sea2", sea == "Sea3"
+        return sea == "Sea1" and "first" or sea == "Sea2" and "second" or "third"
+    end
     local pid = game.PlaceId
     if pid == 2753915549 then
         First_Sea, Second_Sea, Third_Sea = true, false, false
@@ -1019,14 +1024,14 @@ end
 DetectSea()
 
 --====================================================================
--- 2. CODIGOS AUTOMATICOS (Banana REDEEM_CODES)
+-- 2. CODIGOS AUTOMATICOS (lista propia, remoto como Quantum)
 --   - No-EXP: se canjean automaticamente al entrar al juego.
 --   - 2x EXP: NO se usan en Sea 1.
 --             En Sea 2 se usa la mitad de la lista (uno cuando no haya 2x EXP activo).
 --             En Sea 3 se usa la otra mitad.
 --====================================================================
 local NON_EXP_CODES = {
-    "kittgaming", "Sub2UncleKizaru", "SUB2GAMERROBOT_RESET1", "StatsRefund",
+    "KITT_RESET", "Sub2UncleKizaru", "SUB2GAMERROBOT_RESET1", "StatsRefund",
     "Fudd10", "fudd10_v2", "BIGNEWS", "THEGREATESTGAME", "chandler",
     "ADMIN_TROLL", "SEATROLLIN", "24NOADMIN", "NEWTROLL", "SECRET_ADMIN",
     "staffbattle", "NOEXPLOIT", "NOOB2ADMIN", "CODESLIDE", "fruitconcepts",
@@ -1035,7 +1040,7 @@ local NON_EXP_CODES = {
 }
 
 local EXP_CODES = {
-    "Sub2Fer999", "Enyu_is_Pro", "Magicbus", "JCWK", "Starcodeheo",
+    "Sub2Fer999", "KittGaming", "Enyu_is_Pro", "Magicbus", "JCWK", "Starcodeheo",
     "Bluxxy", "BLUXXY", "SUB2GAMERROBOT_EXP1", "Sub2NoobMaster123",
     "Sub2Daigrock", "Axiore", "TantaiGaming", "StrawHatMaine",
     "Sub2OfficialNoobie", "TheGreatAce", "Sub2CaptainMaui",
@@ -1075,6 +1080,7 @@ A2800.Track(LocalPlayer.Idled:Connect(function()
 end))
 
 local noclipParts, noclipChar, noclipT = {}, nil, 0
+local noclipChanged = {}   -- partes a las que se les quito la colision
 A2800.Track(RunService.Stepped:Connect(function()
     pcall(function()
         local char = LocalPlayer.Character
@@ -1083,6 +1089,14 @@ A2800.Track(RunService.Stepped:Connect(function()
         if not root or not root:FindFirstChild("BodyClip") then return end
         -- En el suelo (GroundMode) se pausa el noclip para poder pisar de verdad
         if getgenv().GroundMode and getgenv().GroundChar == char then return end
+        -- Vuelo entre islas: noclip apagado, salvo que se haya atorado
+        if getgenv().IslandFlight and tick() >= (getgenv().NoclipUntil or 0) then
+            for part in pairs(noclipChanged) do
+                if part.Parent then part.CanCollide = true end
+            end
+            table.clear(noclipChanged)
+            return
+        end
         if char ~= noclipChar or tick() - noclipT > 1 then
             noclipChar, noclipT = char, tick()
             noclipParts = {}
@@ -1092,7 +1106,7 @@ A2800.Track(RunService.Stepped:Connect(function()
         end
         for i = 1, #noclipParts do
             local v = noclipParts[i]
-            if v.CanCollide then v.CanCollide = false end
+            if v.CanCollide then v.CanCollide = false noclipChanged[v] = true end
         end
     end)
 end))
@@ -1374,16 +1388,36 @@ local function TweenTo(targetCFrame)
     ActiveTween = move
     local state = Enum.PlaybackState.Cancelled
     local travelled, last = 0, tick()
-    local deadline = t0 + est + 2
+    local islandFlight = dist >= 800   -- viaje largo = entre islas
+    getgenv().IslandFlight, getgenv().NoclipUntil = islandFlight, 0
+    local bestLeft, lastProgress = dist, t0
+    local deadline = t0 + est + (islandFlight and 30 or 2)
     while not move.stop and tick() < deadline do
         local cur = LocalPlayer.Character
         local curHum = cur and cur:FindFirstChildOfClass("Humanoid")
         if cur ~= char or not curHum or curHum.Health <= 0 or not hrp.Parent then break end
         local now = tick()
-        travelled += speed * (now - last)
+        local dt = now - last
+        travelled += speed * dt
         last = now
         local alpha = math.clamp(travelled / dist, 0, 1)
-        hrp.CFrame = startCF:Lerp(targetCFrame, alpha)
+        if islandFlight then
+            -- avanza desde la posicion real, para notar si una pared lo frena
+            local delta = targetCFrame.Position - hrp.Position
+            local left = delta.Magnitude
+            if left < bestLeft - 5 then
+                bestLeft, lastProgress = left, now
+            elseif now - lastProgress >= 2 and now >= (getgenv().NoclipUntil or 0) then
+                getgenv().NoclipUntil = now + 10
+                lastProgress = now + 10
+            end
+            if left > 0 then
+                hrp.CFrame = hrp.CFrame.Rotation + (hrp.Position + delta.Unit * math.min(speed * dt, left))
+            end
+            alpha = 0
+        else
+            hrp.CFrame = startCF:Lerp(targetCFrame, alpha)
+        end
         if alpha >= 1 or (targetCFrame.Position - hrp.Position).Magnitude <= 10 then
             hrp.CFrame = targetCFrame
             state = Enum.PlaybackState.Completed
@@ -1391,6 +1425,7 @@ local function TweenTo(targetCFrame)
         end
         task.wait()
     end
+    if ActiveTween == move or ActiveTween == nil then getgenv().IslandFlight = false end
     if dist >= TP_LOG_MIN then
         local real = tick() - t0
         local key = tostring(NameQuest or "?") .. " / " .. tostring(Ms or "?")
@@ -1485,7 +1520,7 @@ local function EquipWeapon(preferredName)
     end)
 end
 
--- BringEnemies (radio 150, estilo Banana + Quantum: agrupa a un punto fijo sin mover al jugador)
+-- BringEnemies (radio 150, estilo Quantum: agrupa a un punto fijo sin mover al jugador)
 local function IsTargetMobName(mobName, ms)
     if not mobName or not ms then return false end
     if string.find(mobName, "[Boss]", 1, true) and not string.find(ms, "Boss", 1, true) then
@@ -2101,7 +2136,7 @@ task.spawn(function()
 
             getgenv().LastFruitRollTime = os.time()
             LogFruitRoll("Intento")
-            result = "esperando respuesta"
+            result = "esperando Check"
 
             -- hilo aparte: si InvokeServer se cuelga, este bucle sigue vivo
             task.spawn(function()
@@ -2118,6 +2153,7 @@ task.spawn(function()
                         return
                     end
                     A2800.RLog("GachaNetworkRF", "InvokeServer", { Context = "Purchase", BoxName = "ZiolesGacha" })
+                    result = "esperando Compra"
                     local r1 = rf:InvokeServer({ Context = "Purchase", BoxName = "ZiolesGacha" })
                     result = "Compra=" .. tostring(r1)
                     SetStatus("Fruta: compra enviada")
@@ -2829,7 +2865,7 @@ function CheckLevel()
 end
 
 --====================================================================
--- 6. LOGICA DE PROGRESO AUTOMATICO (BANANA + QUANTUM):
+-- 6. LOGICA DE PROGRESO AUTOMATICO (QUANTUM):
 --    - Sea 1: Combat hasta Lv 700 -> Ice Admiral -> Sea 2
 --    - Sea 2: Combat hasta Lv 1200 -> 2 Raids -> Dragon Breath
 --             -> Subir a Lv 1500 -> Bartilo + Trevor + Don Swan + rip_indra -> Sea 3
@@ -3068,17 +3104,6 @@ local function GoBuyMelee(m)
                     end
                 end
             end
-        end
-        if not best then
-            -- Plan B (igual que Banana): pedirle el NPC al NPCManager del juego
-            pcall(function()
-                local mgr = require(ReplicatedStorage:WaitForChild("NPCManager", 2))
-                local list = mgr.getNPCsByName(npcName)
-                local inst = list and list[1] and list[1]._modelState and list[1]._modelState._instance
-                if inst then
-                    best = inst:FindFirstChild("HumanoidRootPart") or inst.PrimaryPart or inst:FindFirstChildWhichIsA("BasePart")
-                end
-            end)
         end
         return best
     end
@@ -3353,7 +3378,7 @@ local function FruitAvailable()
     return FindWorldFruit(hrp) ~= nil
 end
 
--- Raid en curso: temporizador visible o atributo IslandRaiding (como Banana / Quantum)
+-- Raid en curso: temporizador visible o atributo IslandRaiding (como Quantum)
 getgenv().RaidIgnore = getgenv().RaidIgnore or setmetatable({}, { __mode = "k" })
 local function InRaidNow()
     local vis = false
@@ -3617,21 +3642,20 @@ local function HasDragonStyle()
     return def ~= nil and FindMeleeTool(def) ~= nil
 end
 
-local function NearestRaidMob(maxDist)
-    local char = LocalPlayer.Character
-    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+-- Quantum: toma el primer enemigo vivo a menos de maxDist
+local function FirstRaidMob(maxDist)
+    local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
     if not hrp then return nil end
-    local best, bestD = nil, math.huge
     for _, m in ipairs(Workspace.Enemies:GetChildren()) do
         local h = m:FindFirstChild("Humanoid")
         local r = m:FindFirstChild("HumanoidRootPart")
         local ign = getgenv().RaidIgnore[m]
-        if h and r and h.Health > 0 and not (ign and ign > tick()) then
-            local d = (r.Position - hrp.Position).Magnitude
-            if d <= maxDist and d < bestD then best, bestD = m, d end
+        if h and r and h.Health > 0 and not (ign and ign > tick())
+           and (r.Position - hrp.Position).Magnitude < maxDist then
+            return m
         end
     end
-    return best
+    return nil
 end
 
 -- Flotar quieto (sin esto el personaje atraviesa la isla por el noclip)
@@ -3646,7 +3670,7 @@ local function RaidHover()
     end
 end
 
--- Pelea completa de la raid (logica de Banana: mob mas cercano <500; si no hay, ir a la ultima isla +60)
+-- Pelea completa de la raid (logica de Quantum: primer mob <500; si no hay, ir a la ultima isla +80)
 -- Es un bucle bloqueante: mientras dure la raid NO entra nada mas (ni frutas ni compras de estilos).
 local function RunRaid()
     local started, idleSince = tick(), nil
@@ -3656,7 +3680,7 @@ local function RunRaid()
         local hum = char and char:FindFirstChildOfClass("Humanoid")
         if not hum or hum.Health <= 0 then break end
         SetStatus(string.format("Flame Raid en curso (Frags: %s)", tostring(LocalPlayer.Data.Fragments.Value)))
-        local mob = NearestRaidMob(500)
+        local mob = FirstRaidMob(500)
         if mob then
             idleSince = nil
             KillTargetMob(mob, nil, true)
@@ -3664,7 +3688,7 @@ local function RunRaid()
             local island = GetRaidIslands()
             if island then
                 local hrp = char:FindFirstChild("HumanoidRootPart")
-                local goal = island.Position + Vector3.new(0, 60, 0)
+                local goal = island.Position + Vector3.new(0, 80, 0)
                 if hrp and (hrp.Position - goal).Magnitude > 15 then
                     TweenTo(CFrame.new(goal))
                 end
@@ -4064,7 +4088,7 @@ local function FarmCurrentQuest()
         local k = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
         if k then
             getgenv().LastKill = { mob = Ms, pos = k.Position }
-            getgenv().MobAnchor = { key = tostring(NameQuest) .. ":" .. tostring(QuestLv) .. ":" .. tostring(Ms), pos = k.Position }
+            getgenv().MobAnchor = { key = tostring(NameQuest) .. ":" .. tostring(QuestLv) .. ":" .. tostring(Ms), pos = k.Position, t = tick() }
         end
         return
     end
@@ -4106,7 +4130,8 @@ local function FarmCurrentQuest()
     -- hasta la siguiente mision. (Royal Soldier espera junto al NPC, como antes.)
     local questKey = tostring(NameQuest) .. ":" .. tostring(QuestLv) .. ":" .. tostring(Ms)
     local anchor = nil
-    if not holdStill and getgenv().MobAnchor and getgenv().MobAnchor.key == questKey then
+    if not holdStill and getgenv().MobAnchor and getgenv().MobAnchor.key == questKey
+       and tick() - (getgenv().MobAnchor.t or 0) < 15 then  -- 15 s sin matar: volver a buscar
         anchor = getgenv().MobAnchor.pos
         waitCF = CFrame.new(anchor)
     end
@@ -4221,7 +4246,7 @@ local function FarmCurrentQuest()
             local k = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
             if k then
             getgenv().LastKill = { mob = Ms, pos = k.Position }
-            getgenv().MobAnchor = { key = tostring(NameQuest) .. ":" .. tostring(QuestLv) .. ":" .. tostring(Ms), pos = k.Position }
+            getgenv().MobAnchor = { key = tostring(NameQuest) .. ":" .. tostring(QuestLv) .. ":" .. tostring(Ms), pos = k.Position, t = tick() }
         end
             return
         end
@@ -4523,14 +4548,16 @@ task.spawn(function()
         local sb = game:GetService("ReplicatedStorage"):FindFirstChild("__ServerBrowser")
         if sb then
             local cands, seen = {}, {}
-            for _ = 1, 6 do
-                local page = math.random(1, 40)
+            local got = 0
+            for i = 1, 8 do
+                local page = i == 1 and 1 or math.random(2, 40)
                 local list = Timed(5, function() return sb:InvokeServer(page) end)
                 if type(list) == "table" then
                     for k, info in pairs(list) do
+                        got += 1
                         local id = EntryId(k, info)
                         local n = type(info) == "table" and tonumber(info.Count)
-                        if Usable(id) and not seen[id] and n and n >= 1 and n <= 9 then
+                        if Usable(id) and not seen[id] and n and n >= 1 and n <= 11 then
                             seen[id] = true
                             cands[#cands + 1] = id
                         end
@@ -4538,28 +4565,34 @@ task.spawn(function()
                 end
                 if #cands >= 15 then break end
             end
-            TPLog("HOP | navegador: " .. #cands .. " candidatos")
+            TPLog("HOP | navegador: " .. #cands .. " candidatos (recibidos " .. got .. ")")
             if TryList(cands, "navegador") then return end
         else
             TPLog("HOP | no existe __ServerBrowser")
         end
 
-        -- 2) Respaldo: lista publica de Roblox
-        local body = Timed(10, function()
-            return game:HttpGet("https://games.roblox.com/v1/games/" .. game.PlaceId .. "/servers/Public?sortOrder=Desc&excludeFullGames=true&limit=100")
-        end)
-        local okJ, data = pcall(function() return game:GetService("HttpService"):JSONDecode(body) end)
-        if okJ and type(data) == "table" and type(data.data) == "table" then
-            local cands = {}
+        -- 2) Respaldo: lista publica de Roblox (hasta 3 paginas)
+        local cands, total, cursor = {}, 0, ""
+        for _ = 1, 3 do
+            local body = Timed(10, function()
+                return game:HttpGet("https://games.roblox.com/v1/games/" .. game.PlaceId .. "/servers/Public?sortOrder=Desc&excludeFullGames=true&limit=100" .. cursor)
+            end)
+            local okJ, data = pcall(function() return game:GetService("HttpService"):JSONDecode(body) end)
+            if not (okJ and type(data) == "table" and type(data.data) == "table") then
+                TPLog("HOP | respaldo: la lista de Roblox no respondio")
+                break
+            end
             for _, sv in ipairs(data.data) do
-                if Usable(sv.id) and (sv.playing or 99) <= (sv.maxPlayers or 12) - 2 then
+                total += 1
+                if Usable(sv.id) and (sv.playing or 99) < (sv.maxPlayers or 12) then
                     cands[#cands + 1] = sv.id
                 end
             end
-            if TryList(cands, "roblox") then return end
-        else
-            TPLog("HOP | respaldo: la lista de Roblox no respondio")
+            if #cands >= 15 or type(data.nextPageCursor) ~= "string" then break end
+            cursor = "&cursor=" .. data.nextPageCursor
         end
+        TPLog("HOP | roblox: " .. #cands .. " candidatos (recibidos " .. total .. ")")
+        if TryList(cands, "roblox") then return end
         TPLog("HOP | ningun servidor funciono; reintento en 30 s")
         task.wait(30)
     end
