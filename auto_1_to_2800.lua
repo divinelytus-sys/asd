@@ -4574,20 +4574,26 @@ task.spawn(function()
             local names = {}
             for n in pairs(Mine()) do names[#names + 1] = n end
             table.sort(names)
-            TPLog("HOP | yo=" .. me.Name .. " | cuentas activas aqui: " .. table.concat(names, ", ") .. " | debo irme=" .. tostring(leave))
+            local here = {}
+            for _, p in ipairs(Players:GetPlayers()) do
+                if table.find(names, string.lower(p.Name)) then here[#here + 1] = p.Name end
+            end
+            TPLog("HOP | yo=" .. me.Name .. " | en este server: " .. table.concat(here, ", ") .. " | registradas: " .. table.concat(names, ", ") .. " | debo irme=" .. tostring(leave))
         end
         -- Margen anti-crash: no saltar recien llegado (el cliente aun carga) ni a la vez que las otras cuentas
         if leave then
-            local HOP_GRACE = 90   -- segundos minimos en el servidor antes de poder saltar
+            local HOP_GRACE = 12   -- segundos minimos en el servidor antes de poder saltar
             if tick() - HopStart < HOP_GRACE or not game:IsLoaded() or not (me.Character and me.Character:FindFirstChild("HumanoidRootPart")) then
+                TPLog("HOP | esperando para saltar | en server=" .. math.floor(tick() - HopStart) .. "s | cargado=" .. tostring(game:IsLoaded()) .. " | personaje=" .. tostring(me.Character ~= nil))
                 leave = false
             else
-                task.wait(math.random(5, 25))   -- escalonar: cada cuenta salta en un momento distinto
+                TPLog("HOP | otra cuenta aqui, salto en unos segundos | sea place=" .. game.PlaceId)
+                task.wait(math.random(1, 3))   -- escalonar: cada cuenta salta en un momento distinto
                 leave = IsActive() and MustLeave()
             end
         end
         if leave then Hop() end
-        task.wait(10)
+        task.wait(2)
     end
 end)
 
