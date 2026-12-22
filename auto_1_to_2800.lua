@@ -6052,6 +6052,20 @@ local function MeleeKaitunLogic()
 			if (MeleeData[v] or 0) == 0 and LocalPlayer.Data.Beli.Value < MeleePrices[v].Price.Beli then
 				return
 			end
+			if v == "Electro" and SecretQuest then
+				if not MeleeOwned.Electro and not HasItem("Electro") and not HasItem("Electric") then
+					local done = SecretQuest.ElectroDone()
+					if done == nil then
+						SetStatus("electric | cargando progreso de mision")
+						task.wait(1)
+						return true
+					elseif done == false then
+						SecretQuest.ElectroStep()
+						return true
+					end
+				end
+				if SecretQuest.ElectroRunning then SecretQuest.Pause() end
+			end
 			if not HasItem(realName) then
 				if not TweenToMeleeBuyer(v) then return end
 				task.wait(0.5)
@@ -11042,6 +11056,7 @@ SecretQuest = (function()
 	end
 
 	function SQ.Pause()
+		SQ.ElectroRunning = false
 		SecretQuestActive = false
 		Settings["Auto Secret Quest"] = false
 		Runtime.Enabled = false
@@ -11102,6 +11117,53 @@ SecretQuest = (function()
 		SetStatus("secret | " .. qName .. ": " .. qStep)
 		task.wait(0.35)
 		return true
+	end
+
+	-- true = hecha, false = pendiente, nil = progreso aun sin cargar
+	function SQ.ElectroDone()
+		local progress = F.GetHiddenProgress()
+		if F.IsSecretProgressComplete(progress["Sea1/Sky/Electric Fighting Teacher"]) then
+			return true
+		end
+		if HiddenEvent.progressLastSuccess then return false end
+		SQ.electroWait = SQ.electroWait or tick()
+		if tick() - SQ.electroWait > 30 then return false end
+		return nil
+	end
+
+	function SQ.ElectroStep()
+		if not World.Sea1() then
+			StopTween()
+			SetStatus("electric | viajando a first sea")
+			F.QueueHiddenReload()
+			Travel.Sea1()
+			return
+		end
+		local quest = F.GetHiddenQuestDefinition("Electric Fighting Teacher")
+		if not quest then return end
+
+		if not SecretQuestActive then
+			StopTween()
+			AuroraCombat.bring.active = false
+			AuroraCombat.combatActiveUntil = 0
+		end
+		SQ.ElectroRunning = true
+		SecretQuestActive = true
+		Settings["Auto Secret Quest"] = true
+		Settings["Select Team"] = (Config.Team == "Pirates") and "Pirates" or "Marines"
+		Settings["Use Portal Fruit Teleport"] = Config.SecretQuestUsePortal == true
+		Runtime.Enabled = true
+
+		local ok, result = pcall(quest.Run)
+		if ok then
+			SetStatus("electric | " .. tostring(result or "mision"))
+		else
+			warn("[ElectroQuest]", result)
+		end
+		if HiddenEvent.anchored and tick() - (HiddenEvent.holdTime or 0) > 0.7 then
+			pcall(F.HiddenRelease)
+		end
+		task.wait(0.35)
 	end
 
 	return SQ
@@ -11438,7 +11500,7 @@ task.spawn(function()
 			if SecretQuest and SecretQuest.ShouldRun() and not hasUrgentSea3Boss then
 				SecretQuest.Step()
 				return
-			elseif SecretQuest and SecretQuestActive then
+			elseif SecretQuest and SecretQuestActive and not SecretQuest.ElectroRunning then
 				SecretQuest.Pause()
 			end
 
