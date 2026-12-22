@@ -443,11 +443,13 @@ local CommE = ReplicatedStorage.Remotes.CommE
 local StandardMaxLevel = (workspace:GetAttribute("LEVEL_CAP") or 2800)
 local MaxLevel = (Config.SecretQuest ~= false) and math.max(StandardMaxLevel, 3000) or StandardMaxLevel
 
+pcall(function()
 CoreGui.RobloxPromptGui.promptOverlay.ChildAdded:Connect(function(v)
 	if not KaitunRunning then return end
 	if v.Name == "ErrorPrompt" and v:FindFirstChild("MessageArea") and v.MessageArea:FindFirstChild("ErrorFrame") then
 		ReplicatedStorage.__ServerBrowser:InvokeServer("teleport", game.JobId)
 	end
+end)
 end)
 game.NetworkClient.ChildRemoved:Connect(function()
 	if not KaitunRunning then return end
@@ -1517,25 +1519,36 @@ do
 
 	for _, root in ipairs({ CoreGui, LocalPlayer:FindFirstChild("PlayerGui"), (type(gethui) == "function" and gethui() or nil) }) do
 		if root then
-			for _, old in ipairs(root:GetChildren()) do
-				if old.Name == "KaitunUIKrita" or old.Name == "AuroraKaitunUI" then
-					pcall(function() old:Destroy() end)
+			pcall(function()
+				for _, old in ipairs(root:GetChildren()) do
+					if old.Name == "KaitunUIKrita" or old.Name == "AuroraKaitunUI" then
+						old:Destroy()
+					end
 				end
-			end
+			end)
 		end
 	end
 
 	UI.skinSlots = { tabActiveList = {} }
 	UI.activeTab = "main"
 
+	-- Usa el primer contenedor donde el ejecutor SI deja crear la interfaz
 	local parentGui
 	do
-		local ok, g = pcall(function() return type(gethui) == "function" and gethui() or nil end)
-		if ok and g then
-			parentGui = g
-		else
-			parentGui = CoreGui or LocalPlayer:WaitForChild("PlayerGui")
+		local function canUse(get)
+			local ok, g = pcall(function()
+				local root = get()
+				if not root then return nil end
+				local probe = Instance.new("ScreenGui")
+				probe.Parent = root
+				probe:Destroy()
+				return root
+			end)
+			return ok and g or nil
 		end
+		parentGui = canUse(function() return type(gethui) == "function" and gethui() or nil end)
+			or canUse(function() return CoreGui end)
+			or LocalPlayer:WaitForChild("PlayerGui")
 	end
 
 	local ScreenGui = mk("ScreenGui", {
