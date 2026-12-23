@@ -443,26 +443,82 @@ local CommE = ReplicatedStorage.Remotes.CommE
 local StandardMaxLevel = (workspace:GetAttribute("LEVEL_CAP") or 2800)
 local MaxLevel = (Config.SecretQuest ~= false) and math.max(StandardMaxLevel, 3000) or StandardMaxLevel
 
+-- HISTORIAL DE SERVIDORES: se guarda en archivo para sobrevivir a cada teleport
+getgenv().ServerHist = (function()
+	local H = { data = {}, TTL = 1800, busy = false }
+	local me = game:GetService("Players").LocalPlayer
+	local FILE = "Auto2800/visitados_" .. me.UserId .. ".json"
+
+	local function Save()
+		pcall(function()
+			if not isfolder("Auto2800") then makefolder("Auto2800") end
+			writefile(FILE, HttpService:JSONEncode(H.data))
+		end)
+	end
+	pcall(function()
+		if isfile(FILE) then H.data = HttpService:JSONDecode(readfile(FILE)) end
+	end)
+	if type(H.data) ~= "table" then H.data = {} end
+	for id, t in pairs(H.data) do
+		if type(t) ~= "number" or os.time() - t > H.TTL then H.data[id] = nil end
+	end
+
+	function H.Add(id)
+		if id and id ~= "" then H.data[id] = os.time(); Save() end
+	end
+	function H.Seen(id)
+		if id == game.JobId then return true end
+		local t = H.data[id]
+		return t ~= nil and os.time() - t <= H.TTL
+	end
+	H.Add(game.JobId)
+
+	-- servidor no visitado desde la lista publica de Roblox
+	function H.Pick()
+		local cursor = ""
+		for _ = 1, 4 do
+			local ok, res = pcall(function()
+				return HttpService:JSONDecode(game:HttpGet("https://games.roblox.com/v1/games/" .. game.PlaceId .. "/servers/Public?sortOrder=Desc&excludeFullGames=true&limit=100" .. cursor))
+			end)
+			if not ok or type(res) ~= "table" or type(res.data) ~= "table" then return nil end
+			local c = {}
+			for _, v in ipairs(res.data) do
+				if v.id and not H.Seen(v.id) and (tonumber(v.playing) or 99) < (tonumber(v.maxPlayers) or 12) then c[#c + 1] = v.id end
+			end
+			if #c > 0 then return c[math.random(#c)] end
+			if type(res.nextPageCursor) ~= "string" then return nil end
+			cursor = "&cursor=" .. HttpService:UrlEncode(res.nextPageCursor)
+		end
+	end
+
+	-- tras kick/desconexion: entrar a OTRO servidor, nunca al mismo
+	function H.Rejoin()
+		if H.busy then return end
+		H.busy = true
+		task.spawn(function()
+			local id = H.Pick()
+			if id then
+				H.Add(id)
+				pcall(function() TeleportService:TeleportToPlaceInstance(game.PlaceId, id, me) end)
+				task.wait(10)
+			end
+			pcall(function() TeleportService:Teleport(game.PlaceId, me) end)
+			task.wait(15)
+			H.busy = false
+		end)
+	end
+	return H
+end)()
+
 pcall(function()
 CoreGui.RobloxPromptGui.promptOverlay.ChildAdded:Connect(function(v)
 	if not KaitunRunning then return end
-	if v.Name == "ErrorPrompt" and v:FindFirstChild("MessageArea") and v.MessageArea:FindFirstChild("ErrorFrame") then
-		ReplicatedStorage.__ServerBrowser:InvokeServer("teleport", game.JobId)
-	end
+	if v.Name == "ErrorPrompt" then ServerHist.Rejoin() end
 end)
 end)
 game.NetworkClient.ChildRemoved:Connect(function()
 	if not KaitunRunning then return end
-	ReplicatedStorage.__ServerBrowser:InvokeServer("teleport", game.JobId)
-	task.wait(5)
-	TeleportService:Teleport(game.PlaceId)
-end)
-
-TeleportService.TeleportInitFailed:Connect(function(player, result, err)
-	if not KaitunRunning then return end
-	if result ~= Enum.TeleportResult.GameFull then
-		ReplicatedStorage.__ServerBrowser:InvokeServer("teleport", game.JobId)
-	end
+	ServerHist.Rejoin()
 end)
 
 if Config.WhiteScreen then
@@ -3924,11 +3980,14 @@ end
 
 local function HopLowServer()
 	if not KaitunRunning then return end
-	for i, v in GetServers() do
-		if v.Count <= 5 then
-			return ReplicatedStorage.__ServerBrowser:InvokeServer("teleport", i)
-		end
+	local low = {}
+	for i, v in GetServers() or {} do
+		if v.Count <= 5 and not ServerHist.Seen(i) then low[#low + 1] = i end
 	end
+	local id = (#low > 0 and low[math.random(#low)]) or ServerHist.Pick()
+	if not id then return end
+	ServerHist.Add(id)
+	return ReplicatedStorage.__ServerBrowser:InvokeServer("teleport", id)
 end
 
 local Hop
@@ -3943,52 +4002,16 @@ end)
 
 Hop = function(k, W)
 	if not KaitunRunning then return end
-	local check_isvalid = false
-	local h = GetServers()
-	local X = {}
-	for w, D in h do
-		table.insert(X, { JobId = w, Players = D.Count, LastUpdate = D.__LastUpdate, Region = D.Region, })
-	end
-	for _ = 1, #X do
-		while task.wait() do
-			local h = math.random(1, #X)
-			ServerData = X[h]
-			if ServerData then
-				if not k or ServerData.Players < k then
-					if not W or ServerData.Region == W then
-						break
-					else
-						check_isvalid = true
-					end
-				end
-			end
+	local c = {}
+	for id, d in GetServers() or {} do
+		if not ServerHist.Seen(id) and (not k or d.Count < k) and (not W or d.Region == W) then
+			c[#c + 1] = id
 		end
 	end
-	if not check_isvalid then
-		ReplicatedStorage:WaitForChild("__ServerBrowser"):InvokeServer("teleport", ServerData.JobId)
-	else
-		local servers = {}
-		local ok, req = pcall(function()
-			return game:HttpGet( "https://games.roblox.com/v1/games/" .. game.PlaceId .. "/servers/Public?sortOrder=Asc&limit=100&excludeFullGames=true" )
-		end)
-		if not ok or not req then
-			return
-		end
-		local ok2, body = pcall(function()
-			return HttpService:JSONDecode(req)
-		end)
-		if not ok2 or not body or not body.data then
-			return
-		end
-		for _, v in body.data do
-			if type(v) == "table" and tonumber(v.playing) and tonumber(v.maxPlayers) and v.playing < 2 and v.id ~= game.JobId then
-				table.insert(servers, 1, v.id)
-			end
-		end
-		if #servers > 0 then
-			ReplicatedStorage.__ServerBrowser:InvokeServer("teleport", servers[math.random(1, #servers)])
-		end
-	end
+	local id = (#c > 0 and c[math.random(#c)]) or ServerHist.Pick()
+	if not id then return end
+	ServerHist.Add(id)
+	ReplicatedStorage:WaitForChild("__ServerBrowser"):InvokeServer("teleport", id)
 end
 
 local BringMob = function(mobName, anchorModel)
@@ -8966,10 +8989,11 @@ SecretQuest = (function()
 		HiddenEvent.hopped = HiddenEvent.hopped or {}
 		_G.JumpHistory = _G.JumpHistory or {}
 		local startJobId = game.JobId
-		local function SeenServer(id) return HiddenEvent.hopped[id] or table.find(_G.JumpHistory, id) ~= nil end
+		local function SeenServer(id) return ServerHist.Seen(id) or HiddenEvent.hopped[id] == true end
 		local function RememberServer(id)
 			HiddenEvent.hopped[id] = true
 			table.insert(_G.JumpHistory, id)
+			ServerHist.Add(id)
 			if #_G.JumpHistory > 100 then table.remove(_G.JumpHistory, 1) end
 		end
 		local function GetPublicServers(cursor)
@@ -11906,7 +11930,7 @@ task.spawn(function()
     end
 
     local function Usable(id)
-        return id and id ~= game.JobId and (not tried[id] or tick() - tried[id] > 600)
+        return id and not ServerHist.Seen(id) and (not tried[id] or tick() - tried[id] > 600)
     end
 
     -- Ejecuta una llamada que puede colgarse (InvokeServer / HttpGet) con limite de tiempo
@@ -11924,6 +11948,7 @@ task.spawn(function()
 
     local function Go(jobId, how)
         tried[jobId] = tick()
+        ServerHist.Add(jobId)
         failed, failMsg = false, nil
         ClearError()
         task.spawn(function()   -- en otro hilo: si el juego no responde, no se traba el hop
