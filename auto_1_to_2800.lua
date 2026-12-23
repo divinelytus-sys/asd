@@ -6046,20 +6046,6 @@ local function MeleeKaitunLogic()
 	if not CheckedMelee then
 		CheckMeleeMastery()
 	end
-	if tick() - (ElectroDebugAt or 0) >= 10 then
-		ElectroDebugAt = tick()
-		local ok, err = pcall(function()
-			print(string.format("[ElectroDebug] sea=%s beli=%s blackleg=%s electro=%s owned=%s item=%s mision=%s",
-				tostring((World.Sea1() and 1) or (World.Sea2() and 2) or (World.Sea3() and 3)),
-				tostring(LocalPlayer.Data.Beli.Value),
-				tostring(MeleeData.BlackLeg),
-				tostring(MeleeData.Electro),
-				tostring(MeleeOwned.Electro == true),
-				tostring((HasItem("Electro") or HasItem("Electric")) and true or false),
-				tostring(SecretQuest and SecretQuest.ElectroDone())))
-		end)
-		if not ok then warn("[ElectroDebug]", err) end
-	end
 	for _, v in {"BlackLeg", "Electro", "FishmanKarate"} do
 		local realName = v:gsub("(%l)(%u)", "%1 %2")
 		if (MeleeData[v] or 0) < 400 then
@@ -9140,6 +9126,27 @@ SecretQuest = (function()
 		}
 	end
 
+	function F.ElectroTalk(options)
+		local ok, err = pcall(function()
+			local controller = require(ReplicatedStorage.DialogueController)
+			pcall(controller.close)
+			task.wait(0.3)
+			local dialogue = HiddenModules.NpcList.List["Mad Scientist"].DialogueCallback()
+			task.spawn(pcall, controller.start, dialogue)
+			if not F.RunHiddenDialogue(options, 12) then
+				-- muestra los botones disponibles para depurar
+				local active = controller.getActiveDialogue()
+				local page = active and active._pageStack and active._pageStack[#active._pageStack]
+				for _, option in ipairs(page and page._options or {}) do
+					local text = type(option._text) == "table" and table.concat(option._text, " ") or tostring(option._text)
+					print("[ElectroQuest] boton:", text)
+				end
+				pcall(controller.close)
+			end
+		end)
+		if not ok then warn("[ElectroQuest] dialogo:", err) end
+	end
+
 	-- Define all 39 First Sea Secret Quests inside nested scopes
 	do
 		local tbl9 = {}
@@ -9977,27 +9984,34 @@ SecretQuest = (function()
 					HiddenEvent.electro = electro
 				end
 				local vector = F.GetNpcPosition("Mad Scientist") or Vector3.new(-4628.9, 12, -355.7)
-				if electro.state == 4 then
+				if electro.state == 6 then
+					print("[ElectroQuest] compra=", CommF:InvokeServer("BuyElectro"))
+					HiddenEvent.electroDelivered = true
+					HiddenEvent.electro = nil; HiddenEvent.checked = 0
+					return "Buy Electric"
+				end
+				if electro.state == 3 or electro.state == 4 then
 					if F.HiddenSettle(vector + Vector3.new(0, 1.5, 4), 8) then
-						local delivered = CommF:InvokeServer("DeliverLightningBolt")
-						local bought = CommF:InvokeServer("BuyElectro")
-						print("[ElectroQuest] entrega=", delivered, "compra=", bought)
-						HiddenEvent.electroDelivered = true
+						F.ElectroTalk({ "hand it over" })
+						local state = CommF:InvokeServer("ElectroQuestState")
+						if state == 3 or state == 4 then
+							CommF:InvokeServer("DeliverLightningBolt")
+							state = CommF:InvokeServer("ElectroQuestState")
+						end
+						print("[ElectroQuest] estado tras entregar=", state)
+						if state ~= 3 and state ~= 4 then
+							print("[ElectroQuest] compra=", CommF:InvokeServer("BuyElectro"))
+							HiddenEvent.electroDelivered = true
+						end
 						HiddenEvent.electro = nil; HiddenEvent.checked = 0; task.wait(1.5)
 					end
 					return "Deliver Lightning Bolt"
 				end
 				if electro.state ~= 1 and electro.state ~= 2 then
 					if F.HiddenSettle(vector + Vector3.new(0, 1.5, 4), 8) then
-						local answer = CommF:InvokeServer("AcceptElectroQuest")
-						task.wait(1)
-						local after = CommF:InvokeServer("ElectroQuestState")
-						print("[ElectroQuest] estado antes=", electro.state, "respuesta=", answer, "estado despues=", after)
-						if after ~= 1 and after ~= 2 and after ~= 4 then
-							local talked, talkErr = pcall(F.TalkHiddenQuestNpc, "Mad Scientist", F.HiddenDialoguePriority)
-							print("[ElectroQuest] dialogo=", talked, talkErr, "estado=", CommF:InvokeServer("ElectroQuestState"))
-						end
-						HiddenEvent.electro = nil
+						F.ElectroTalk({ "get you one" })
+						print("[ElectroQuest] estado antes=", electro.state, "despues=", CommF:InvokeServer("ElectroQuestState"))
+						HiddenEvent.electro = nil; task.wait(1)
 					end
 					return "Accept Electro quest"
 				end
@@ -11202,7 +11216,7 @@ SecretQuest = (function()
 		SecretQuestActive = true
 		Settings["Auto Secret Quest"] = true
 		Settings["Select Team"] = (Config.Team == "Pirates") and "Pirates" or "Marines"
-		Settings["Use Portal Fruit Teleport"] = Config.SecretQuestUsePortal == true
+		Settings["Use Portal Fruit Teleport"] = false
 		Runtime.Enabled = true
 
 		local ok, result = pcall(quest.Run)
