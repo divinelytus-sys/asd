@@ -375,6 +375,12 @@ getgenv().Configs = getgenv().Configs or {
 }
 
 local Config = getgenv().Configs
+-- MODO MULTICUENTA (pon Config.MultiCuenta = false para desactivarlo)
+if Config.MultiCuenta ~= false then
+	Config.FixLag = true
+	Config.WhiteScreen = true
+	Config.FPS = math.min(tonumber(Config.FPS) or 20, 20)
+end
 if Config.SecretQuest == nil then Config.SecretQuest = true end
 if Config.SecretQuestHopDeadHour == nil then Config.SecretQuestHopDeadHour = true end
 if Config.SecretQuestUsePortal == nil then Config.SecretQuestUsePortal = true end
@@ -445,7 +451,7 @@ local MaxLevel = (Config.SecretQuest ~= false) and math.max(StandardMaxLevel, 30
 
 -- HISTORIAL DE SERVIDORES: se guarda en archivo para sobrevivir a cada teleport
 getgenv().ServerHist = (function()
-	local H = { data = {}, TTL = 1800, busy = false }
+	local H = { data = {}, TTL = 7200, busy = false }
 	local me = game:GetService("Players").LocalPlayer
 	local FILE = "Auto2800/visitados_" .. me.UserId .. ".json"
 
@@ -464,7 +470,12 @@ getgenv().ServerHist = (function()
 	end
 
 	function H.Add(id)
-		if id and id ~= "" then H.data[id] = os.time(); Save() end
+		if id and id ~= "" then
+			H.data[id] = os.time(); Save()
+			local n = 0
+			for _ in pairs(H.data) do n += 1 end
+			print("[ServerHop] marcado " .. id .. " | historial: " .. n)
+		end
 	end
 	function H.Seen(id)
 		if id == game.JobId then return true end
@@ -476,11 +487,14 @@ getgenv().ServerHist = (function()
 	-- servidor no visitado desde la lista publica de Roblox
 	function H.Pick()
 		local cursor = ""
-		for _ = 1, 4 do
+		for _ = 1, 15 do
 			local ok, res = pcall(function()
 				return HttpService:JSONDecode(game:HttpGet("https://games.roblox.com/v1/games/" .. game.PlaceId .. "/servers/Public?sortOrder=Desc&excludeFullGames=true&limit=100" .. cursor))
 			end)
-			if not ok or type(res) ~= "table" or type(res.data) ~= "table" then return nil end
+			if not ok or type(res) ~= "table" or type(res.data) ~= "table" then
+				warn("[ServerHop] lista publica fallo (posible limite de peticiones)")
+				return nil
+			end
 			local c = {}
 			for _, v in ipairs(res.data) do
 				if v.id and not H.Seen(v.id) and (tonumber(v.playing) or 99) < (tonumber(v.maxPlayers) or 12) then c[#c + 1] = v.id end
@@ -3963,19 +3977,38 @@ end
 LastServersDataPulled = 0
 CachedServers = {}
 local function GetServers()
-	if LastServersDataPulled then
-		if os.time() - LastServersDataPulled < 60 then
-			return CachedServers
-		end
+	if os.time() - LastServersDataPulled < 60 and IfTableHaveIndex(CachedServers) then
+		return CachedServers
 	end
-	for i = 1, 100, 1 do
-		local W = ReplicatedStorage:WaitForChild("__ServerBrowser"):InvokeServer(i)
-		if IfTableHaveIndex(W) then
-			LastServersDataPulled = os.time()
-			CachedServers = W
-			return W
+	local sb = ReplicatedStorage:WaitForChild("__ServerBrowser", 10)
+	if not sb then return {} end
+	-- junta hasta 100 paginas del navegador, en tandas de 10 a la vez
+	local all, fresh = {}, 0
+	for first = 1, 96, 5 do
+		local pending = 5
+		for page = first, first + 4 do
+			task.spawn(function()
+				local ok, list = pcall(function() return sb:InvokeServer(page) end)
+				if ok and type(list) == "table" then
+					for id, info in pairs(list) do
+						if not all[id] and type(info) == "table" and tonumber(info.Count) then
+							all[id] = info
+							if not ServerHist.Seen(id) then fresh += 1 end
+						end
+					end
+				end
+				pending -= 1
+			end)
 		end
+		local t0 = os.clock()
+		while pending > 0 and os.clock() - t0 < 6 do task.wait(0.1) end
+		if fresh >= 40 then break end
 	end
+	if IfTableHaveIndex(all) then
+		LastServersDataPulled = os.time()
+		CachedServers = all
+	end
+	return all
 end
 
 local function HopLowServer()
@@ -9018,7 +9051,7 @@ SecretQuest = (function()
 			local id = FindPublicServer(page.data)
 			if id then return id end
 			local cursor = page.nextPageCursor
-			for _ = 1, 3 do
+			for _ = 1, 15 do
 				if not cursor then break end
 				page = GetPublicServers(cursor)
 				if not page then break end
@@ -11984,8 +12017,8 @@ task.spawn(function()
         if sb then
             local cands, seen = {}, {}
             local got = 0
-            for i = 1, 8 do
-                local page = i == 1 and 1 or math.random(2, 40)
+            for i = 1, 30 do
+                local page = i == 1 and 1 or math.random(2, 100)
                 local list = Timed(5, function() return sb:InvokeServer(page) end)
                 if type(list) == "table" then
                     for k, info in pairs(list) do
@@ -11998,7 +12031,7 @@ task.spawn(function()
                         end
                     end
                 end
-                if #cands >= 15 then break end
+                if #cands >= 40 then break end
             end
             if TryList(cands, "navegador") then return end
         else
@@ -12006,7 +12039,7 @@ task.spawn(function()
 
         -- 2) Respaldo: lista publica de Roblox (hasta 3 paginas)
         local cands, total, cursor = {}, 0, ""
-        for _ = 1, 3 do
+        for _ = 1, 10 do
             local body = Timed(10, function()
                 return game:HttpGet("https://games.roblox.com/v1/games/" .. game.PlaceId .. "/servers/Public?sortOrder=Desc&excludeFullGames=true&limit=100" .. cursor)
             end)
@@ -12020,7 +12053,7 @@ task.spawn(function()
                     cands[#cands + 1] = sv.id
                 end
             end
-            if #cands >= 15 or type(data.nextPageCursor) ~= "string" then break end
+            if #cands >= 40 or type(data.nextPageCursor) ~= "string" then break end
             cursor = "&cursor=" .. data.nextPageCursor
         end
         if TryList(cands, "roblox") then return end
