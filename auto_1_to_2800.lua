@@ -558,6 +558,10 @@ getgenv().ServerHop = (function()
 		task.wait(string.find(failMsg, "IsTeleporting") and 15 or 2)
 	end
 
+	function H.Seen(id) return id == game.JobId or data.seen[id] ~= nil end
+	H.Add = Mark
+	function H.Leave() data.left[game.JobId] = true; Mark(game.JobId) end
+
 	function H.Go(maxCount, region, done)
 		if done then H.waiting[#H.waiting + 1] = done end
 		if H.busy then return end
@@ -11855,3 +11859,202 @@ task.spawn(function()
 end)
 end)
 
+-- AUTO HOP: si dos cuentas tuyas caen en el mismo server, una se cambia
+task.spawn(function()
+    local ServerHist = { Seen = ServerHop.Seen, Add = ServerHop.Add }
+    pcall(function() if not isfolder("Auto2800") then makefolder("Auto2800") end end)
+    local FILE = "Auto2800/MisCuentas.txt"
+    local EXTRA = {}  -- opcional: nombres fijos extra, ej. { "Usuario1" }
+    local Players = game:GetService("Players")
+    local me = Players.LocalPlayer
+
+    -- Deteccion: cada cuenta se anota en MisCuentas.txt y se lee ese archivo
+    local function Register()
+        pcall(function()
+            local txt = (isfile(FILE) and readfile(FILE)) or ""
+            if not ("\n" .. txt):find("\n" .. me.Name .. "\n", 1, true) then
+                if txt ~= "" and txt:sub(-1) ~= "\n" then txt = txt .. "\n" end
+                writefile(FILE, txt .. me.Name .. "\n")
+            end
+        end)
+    end
+
+    local function Mine()
+        Register()
+        local set = { [string.lower(me.Name)] = true }
+        for _, n in ipairs(EXTRA) do set[string.lower(n)] = true end
+        pcall(function()
+            for n in string.gmatch(readfile(FILE), "[%w_]+") do set[string.lower(n)] = true end
+        end)
+        return set
+    end
+
+    -- solo se va la cuenta que va despues en orden alfabetico; la otra se queda
+    local function MustLeave()
+        local set, myName = Mine(), string.lower(me.Name)
+        for _, p in ipairs(Players:GetPlayers()) do
+            local n = string.lower(p.Name)
+            if p ~= me and set[n] and n < myName then return true end
+        end
+        return false
+    end
+
+    -- Id de servidor de una entrada del navegador de servidores (la clave o info.JobId)
+    local function EntryId(k, info)
+        if type(k) == "string" and #k > 8 then return k end
+        if type(info) == "table" then return info.JobId or info.jobId or info.id or info.Id end
+        return nil
+    end
+
+    local function Shuffle(t)
+        for i = #t, 2, -1 do
+            local j = math.random(i)
+            t[i], t[j] = t[j], t[i]
+        end
+        return t
+    end
+
+    -- Servidores ya intentados: se recuerdan entre rondas para no insistir en uno lleno o muerto
+    local tried = {}   -- [jobId] = hora del intento
+    local failed, failMsg = false, nil
+
+    pcall(function()
+        game:GetService("TeleportService").TeleportInitFailed:Connect(function(plr, result, msg)
+            if plr ~= me then return end
+            failed, failMsg = true, tostring(result) .. " " .. tostring(msg)
+        end)
+    end)
+
+    local function ClearError()
+        pcall(function() game:GetService("GuiService"):ClearError() end)
+    end
+
+    local function Usable(id)
+        return id and not ServerHist.Seen(id) and (not tried[id] or tick() - tried[id] > 600)
+    end
+
+    -- Ejecuta una llamada que puede colgarse (InvokeServer / HttpGet) con limite de tiempo
+    local function Timed(limit, fn)
+        local done, ok, res = false, false, nil
+        task.spawn(function()
+            ok, res = pcall(fn)
+            done = true
+        end)
+        local t0 = tick()
+        while not done and tick() - t0 < limit do task.wait(0.1) end
+        if done and ok then return res end
+        return nil
+    end
+
+    local function Go(jobId, how)
+        tried[jobId] = tick()
+        ServerHist.Add(jobId)
+        failed, failMsg = false, nil
+        ClearError()
+        task.spawn(function()   -- en otro hilo: si el juego no responde, no se traba el hop
+            local ok, err = pcall(function()
+                if how == "navegador" then
+                    game:GetService("ReplicatedStorage").__ServerBrowser:InvokeServer("teleport", jobId)
+                else
+                    game:GetService("TeleportService"):TeleportToPlaceInstance(game.PlaceId, jobId, me)
+                end
+            end)
+            if not ok then failed, failMsg = true, tostring(err) end
+        end)
+        local t0 = tick()
+        while not failed and tick() - t0 < 20 do task.wait(0.25) end
+        -- si seguimos aqui, fallo: limpiar el aviso y dar tiempo a que Roblox libere el teleport
+        ClearError()
+        task.wait((failMsg and string.find(failMsg, "IsTeleporting")) and 15 or 3)
+        return false
+    end
+
+    local function TryList(cands, how)
+        Shuffle(cands)   -- al azar: los mas vacios suelen estar cerrandose y fallan
+        for i = 1, math.min(#cands, 6) do
+            if not KaitunRunning or not MustLeave() then return true end
+            if Go(cands[i], how) then return true end
+        end
+        return false
+    end
+
+    local function Hop()
+        ServerHop.Leave()
+        -- 1) Navegador de servidores del juego
+        local sb = game:GetService("ReplicatedStorage"):FindFirstChild("__ServerBrowser")
+        if sb then
+            local cands, seen = {}, {}
+            local got = 0
+            for i = 1, 30 do
+                local page = i == 1 and 1 or math.random(2, 100)
+                local list = Timed(5, function() return sb:InvokeServer(page) end)
+                if type(list) == "table" then
+                    for k, info in pairs(list) do
+                        got += 1
+                        local id = EntryId(k, info)
+                        local n = type(info) == "table" and tonumber(info.Count)
+                        if Usable(id) and not seen[id] and n and n >= 1 and n <= 11 then
+                            seen[id] = true
+                            cands[#cands + 1] = id
+                        end
+                    end
+                end
+                if #cands >= 40 then break end
+            end
+            if TryList(cands, "navegador") then return end
+        else
+        end
+
+        -- 2) Respaldo: lista publica de Roblox (hasta 3 paginas)
+        local cands, total, cursor = {}, 0, ""
+        for _ = 1, 10 do
+            local body = Timed(10, function()
+                return game:HttpGet("https://games.roblox.com/v1/games/" .. game.PlaceId .. "/servers/Public?sortOrder=Desc&excludeFullGames=true&limit=100" .. cursor)
+            end)
+            local okJ, data = pcall(function() return game:GetService("HttpService"):JSONDecode(body) end)
+            if not (okJ and type(data) == "table" and type(data.data) == "table") then
+                break
+            end
+            for _, sv in ipairs(data.data) do
+                total += 1
+                if Usable(sv.id) and (sv.playing or 99) < (sv.maxPlayers or 12) then
+                    cands[#cands + 1] = sv.id
+                end
+            end
+            if #cands >= 40 or type(data.nextPageCursor) ~= "string" then break end
+            cursor = "&cursor=" .. data.nextPageCursor
+        end
+        if TryList(cands, "roblox") then return end
+        task.wait(30)
+    end
+
+    local HopStart = tick()
+    local lastLog = 0
+    while KaitunRunning do
+        Register()
+        local leave = MustLeave()
+        if tick() - lastLog > 60 then
+            lastLog = tick()
+            local names = {}
+            for n in pairs(Mine()) do names[#names + 1] = n end
+            table.sort(names)
+            local here = {}
+            for _, p in ipairs(Players:GetPlayers()) do
+                if table.find(names, string.lower(p.Name)) then here[#here + 1] = p.Name end
+            end
+            print("[AutoHop] mias: " .. table.concat(names, ", ") .. " | aqui: " .. table.concat(here, ", ") .. " | salto: " .. tostring(leave))
+        end
+        -- Margen anti-crash: no saltar recien llegado (el cliente aun carga) ni a la vez que las otras cuentas
+        if leave then
+            local HOP_GRACE = 12   -- segundos minimos en el servidor antes de poder saltar
+            if tick() - HopStart < HOP_GRACE or not game:IsLoaded() or not (me.Character and me.Character:FindFirstChild("HumanoidRootPart")) then
+                leave = false
+            else
+                task.wait(math.random(1, 3))   -- escalonar: cada cuenta salta en un momento distinto
+                leave = KaitunRunning and MustLeave()
+            end
+        end
+        if leave then Hop() end
+        task.wait(2)
+    end
+end)
