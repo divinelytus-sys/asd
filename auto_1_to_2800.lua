@@ -6079,6 +6079,27 @@ local function MeleeKaitunLogic()
 					end
 				end
 				if SecretQuest.ElectroRunning then SecretQuest.Pause() end
+				if World.Sea1() and not HasItem("Electro") and not HasItem("Electric")
+					and tick() >= (ElectroBuyBlocked or 0) then
+					SetStatus("electric | comprando estilo")
+					if TweenToMeleeBuyer("Electro") then
+						task.wait(1)
+						local result = CommF_:InvokeServer("BuyElectro")
+						print("[ElectroBuy] resultado=", result)
+						task.wait(2)
+						if HasItem("Electro") or HasItem("Electric") then
+							ElectroBuyTries = 0
+						else
+							ElectroBuyTries = (ElectroBuyTries or 0) + 1
+							if ElectroBuyTries >= 5 then
+								ElectroBuyTries = 0
+								ElectroBuyBlocked = tick() + 60
+								SecretQuest.ResetElectro()
+							end
+						end
+					end
+					return true
+				end
 			end
 			if not HasItem(realName) then
 				if not TweenToMeleeBuyer(v) then return end
@@ -9958,14 +9979,25 @@ SecretQuest = (function()
 				local vector = F.GetNpcPosition("Mad Scientist") or Vector3.new(-4628.9, 12, -355.7)
 				if electro.state == 4 then
 					if F.HiddenSettle(vector + Vector3.new(0, 1.5, 4), 8) then
-						if CommF:InvokeServer("DeliverLightningBolt") ~= 1 then CommF:InvokeServer("BuyElectro") end
+						local delivered = CommF:InvokeServer("DeliverLightningBolt")
+						local bought = CommF:InvokeServer("BuyElectro")
+						print("[ElectroQuest] entrega=", delivered, "compra=", bought)
+						HiddenEvent.electroDelivered = true
 						HiddenEvent.electro = nil; HiddenEvent.checked = 0; task.wait(1.5)
 					end
 					return "Deliver Lightning Bolt"
 				end
 				if electro.state ~= 1 and electro.state ~= 2 then
 					if F.HiddenSettle(vector + Vector3.new(0, 1.5, 4), 8) then
-						CommF:InvokeServer("AcceptElectroQuest"); HiddenEvent.electro = nil; task.wait(1)
+						local answer = CommF:InvokeServer("AcceptElectroQuest")
+						task.wait(1)
+						local after = CommF:InvokeServer("ElectroQuestState")
+						print("[ElectroQuest] estado antes=", electro.state, "respuesta=", answer, "estado despues=", after)
+						if after ~= 1 and after ~= 2 and after ~= 4 then
+							local talked, talkErr = pcall(F.TalkHiddenQuestNpc, "Mad Scientist", F.HiddenDialoguePriority)
+							print("[ElectroQuest] dialogo=", talked, talkErr, "estado=", CommF:InvokeServer("ElectroQuestState"))
+						end
+						HiddenEvent.electro = nil
 					end
 					return "Accept Electro quest"
 				end
@@ -11134,7 +11166,12 @@ SecretQuest = (function()
 	end
 
 	-- true = hecha, false = pendiente, nil = progreso aun sin cargar
+	function SQ.ResetElectro()
+		HiddenEvent.electroDelivered = nil
+	end
+
 	function SQ.ElectroDone()
+		if HiddenEvent.electroDelivered then return true end
 		local progress = F.GetHiddenProgress()
 		if F.IsSecretProgressComplete(progress["Sea1/Sky/Electric Fighting Teacher"]) then
 			return true
