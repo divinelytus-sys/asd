@@ -6046,6 +6046,20 @@ local function MeleeKaitunLogic()
 	if not CheckedMelee then
 		CheckMeleeMastery()
 	end
+	if tick() - (ElectroDebugAt or 0) >= 10 then
+		ElectroDebugAt = tick()
+		local ok, err = pcall(function()
+			print(string.format("[ElectroDebug] sea=%s beli=%s blackleg=%s electro=%s owned=%s item=%s mision=%s",
+				tostring((World.Sea1() and 1) or (World.Sea2() and 2) or (World.Sea3() and 3)),
+				tostring(LocalPlayer.Data.Beli.Value),
+				tostring(MeleeData.BlackLeg),
+				tostring(MeleeData.Electro),
+				tostring(MeleeOwned.Electro == true),
+				tostring((HasItem("Electro") or HasItem("Electric")) and true or false),
+				tostring(SecretQuest and SecretQuest.ElectroDone())))
+		end)
+		if not ok then warn("[ElectroDebug]", err) end
+	end
 	for _, v in {"BlackLeg", "Electro", "FishmanKarate"} do
 		local realName = v:gsub("(%l)(%u)", "%1 %2")
 		if (MeleeData[v] or 0) < 400 then
